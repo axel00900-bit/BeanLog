@@ -2579,8 +2579,15 @@ fun DetailScreen(dao: BeanDao, id: Long, autoOpenAddBag: Boolean = false, openBa
     var showBagDialog by remember { mutableStateOf(false) }
     var askToAddBag by remember { mutableStateOf(false) }
     var confirmDeleteBean by remember { mutableStateOf(false) }
-    LaunchedEffect(autoOpenAddBag) {
-        if (autoOpenAddBag) askToAddBag = true
+    LaunchedEffect(autoOpenAddBag, bags) {
+        if (autoOpenAddBag && bags.isEmpty()) {
+            val preferences = context.getSharedPreferences("beanlog_prompts", android.content.Context.MODE_PRIVATE)
+            val promptKey = "initial_add_bag_prompted_$id"
+            if (!preferences.getBoolean(promptKey, false)) {
+                preferences.edit().putBoolean(promptKey, true).apply()
+                askToAddBag = true
+            }
+        }
     }
     var editingBag by remember { mutableStateOf<Bag?>(null) }
     var showFinishedBags by remember { mutableStateOf(false) }
