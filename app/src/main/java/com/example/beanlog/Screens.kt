@@ -2331,13 +2331,12 @@ fun BeanList(dao: BeanDao, onOpen: (Long) -> Unit, onAdd: () -> Unit, onRoasters
             val inactiveBeans = sortedBeans.filter { it.second == 0 }
             if (inactiveBeans.isNotEmpty()) {
                 item {
-                    LazyRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentPadding = PaddingValues(start = 2.dp, end = 18.dp, top = 4.dp, bottom = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy((-42).dp)
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy((-30).dp)
                     ) {
-                        items(inactiveBeans, key = { it.first.id }) { (b, count, beanLiked) ->
-                            BeanHomeCard(b, count, beanLiked, onOpen, Modifier.width(286.dp))
+                        inactiveBeans.forEach { (b, count, beanLiked) ->
+                            BeanHomeCard(b, count, beanLiked, onOpen)
                         }
                     }
                 }
