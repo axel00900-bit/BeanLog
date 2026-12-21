@@ -1990,73 +1990,74 @@ private fun SectionSwitchBar(
     onScale: (() -> Unit)? = null
 ) {
     Surface(
-        color = Color.Transparent,
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp
+        modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+        color = BeanLogNavButtonSurface,
+        contentColor = BeanLogNavButtonText,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(
+            topStart = 22.dp,
+            topEnd = 22.dp
+        ),
+        shadowElevation = 8.dp
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().navigationBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            modifier = Modifier.fillMaxWidth().height(78.dp)
+                .padding(horizontal = 18.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            // Roasters stays on the left.
             Surface(
                 onClick = onClick,
-                modifier = (if (onAdd != null || onScale != null) Modifier.weight(1f) else Modifier.width(if (isRoasters) 132.dp else 116.dp)).height(54.dp),
-                color = BeanLogNavButtonSurface,
-                contentColor = BeanLogNavButtonText,
-                shape = MaterialTheme.shapes.large,
-                shadowElevation = 2.dp
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                color = Color.Transparent,
+                contentColor = BeanLogNavButtonText
             ) {
-                Row(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
                 ) {
-                    if (isRoasters) {
-                        BeanActionIcon(
-                            BeanIconAction.BEAN,
-                            "My Beans",
-                            modifier = Modifier.size(23.dp),
-                            color = BeanLogNavButtonText
-                        )
-                    } else {
-                        Icon(Icons.Default.Storefront, contentDescription = "Roasters", modifier = Modifier.size(24.dp))
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
+                    Icon(Icons.Default.Storefront, contentDescription = "Roasters", modifier = Modifier.size(23.dp))
+                    Spacer(Modifier.height(3.dp))
+                    Text("Roasters", style = MaterialTheme.typography.labelSmall, maxLines = 1)
                 }
             }
-            if (onScale != null) {
-                Surface(onClick = onScale, modifier = Modifier.weight(1f).height(54.dp),
-                    color = BeanLogNavButtonSurface, contentColor = BeanLogNavButtonText,
-                    shape = MaterialTheme.shapes.large, shadowElevation = 2.dp) {
-                    Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center) {
-                        Icon(Icons.Default.Scale, contentDescription = "Scale", modifier = Modifier.size(21.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text("Scale", style = MaterialTheme.typography.labelLarge)
-                    }
-                }
-            }
-            if (onAdd != null) {
-                Surface(
-                    onClick = onAdd,
-                    modifier = Modifier.weight(1f).height(54.dp),
-                    color = BeanLogNavButtonSurface,
-                    contentColor = BeanLogNavButtonText,
-                    shape = MaterialTheme.shapes.large,
-                    shadowElevation = 2.dp
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
+
+            // The central add action is intentionally the most prominent control.
+            Box(
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                contentAlignment = Alignment.Center
+            ) {
+                if (onAdd != null) {
+                    Surface(
+                        onClick = onAdd,
+                        modifier = Modifier.size(58.dp),
+                        shape = CircleShape,
+                        color = BeanLogNavButtonText,
+                        contentColor = BeanLogNavButtonSurface,
+                        shadowElevation = 3.dp
                     ) {
-                        Text("Add bean", style = MaterialTheme.typography.labelLarge, color = BeanLogNavButtonText)
-                        Spacer(Modifier.width(7.dp))
-                        Icon(Icons.Default.Add, contentDescription = "Add bean", tint = BeanLogNavButtonText, modifier = Modifier.size(22.dp))
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Add, contentDescription = "Add bean", modifier = Modifier.size(30.dp))
+                        }
                     }
+                }
+            }
+
+            // Scale stays on the right.
+            Surface(
+                onClick = { onScale?.invoke() },
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                color = Color.Transparent,
+                contentColor = BeanLogNavButtonText
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(Icons.Default.Scale, contentDescription = "Scale", modifier = Modifier.size(23.dp))
+                    Spacer(Modifier.height(3.dp))
+                    Text("Scale", style = MaterialTheme.typography.labelSmall, maxLines = 1)
                 }
             }
         }
