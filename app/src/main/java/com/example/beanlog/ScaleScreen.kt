@@ -29,10 +29,12 @@ import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
 import java.util.UUID
 
-private val DOT_SERVICE = UUID.fromString("0000fff0-0000-1000-8000-00805f9b34fb")
-private val DOT_NOTIFY = UUID.fromString("0000fff1-0000-1000-8000-00805f9b34fb")
-private val DOT_WRITE = UUID.fromString("0000fff2-0000-1000-8000-00805f9b34fb")
-private val DOT_CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
+private val DOT_SERVICE = ScaleProtocols.TIMEMORE_SERVICE
+private val DOT_NOTIFY = ScaleProtocols.TIMEMORE_NOTIFY
+private val DOT_WRITE = ScaleProtocols.TIMEMORE_WRITE
+private val DOT_CCCD = ScaleProtocols.CCCD
+private val WEIGHT_SERVICE = ScaleProtocols.STANDARD_WEIGHT_SERVICE
+private val WEIGHT_MEASUREMENT = ScaleProtocols.STANDARD_WEIGHT_MEASUREMENT
 
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("MissingPermission")
@@ -42,6 +44,8 @@ fun ScaleScreen(onBack: () -> Unit) {
     val prefs = remember { context.getSharedPreferences("beanlog_scale", Context.MODE_PRIVATE) }
     val adapter = remember { (context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter }
     var connected by remember { mutableStateOf(false) }
+    var standardScale by remember { mutableStateOf(false) }
+    val dotDecoder = remember { ScaleProtocols.TimemoreDecoder() }
     var scanning by remember { mutableStateOf(false) }
     var weight by remember { mutableDoubleStateOf(0.0) }
     var flowRate by remember { mutableDoubleStateOf(0.0) }
@@ -87,52 +91,112 @@ fun ScaleScreen(onBack: () -> Unit) {
         name = device.name ?: "Timemore Black Mirror Dot"
         status = "Connecting to $name…"
         gatt?.close()
+        dotDecoder.reset()
+        standardScale = false
         gatt = device.connectGatt(context,false,object:BluetoothGattCallback() {
             override fun onConnectionStateChange(g:BluetoothGatt, s:Int, state:Int) {
-                if(state==BluetoothProfile.STATE_CONNECTED) g.discoverServices()
-                else { connected=false; writer=null; status="Disconnected. Tap Connect to retry."; g.close() }
+                if (state == BluetoothProfile.STATE_CONNECTED) {
+                    status = "Connected to device. Preparing Bluetooth link…"
+                    // Dot notifications can exceed the default 20-byte ATT payload.
+                    val requested = runCatching { g.requestMtu(247) }.getOrDefault(false)
+                    if (!requested) g.discoverServices()
+                } else {
+                    connected = false
+                    writer = null
+                    status = "Disconnected. Tap Connect to retry."
+                    dotDecoder.reset()
+                    g.close()
+                }
+            }
+            override fun onMtuChanged(g:BluetoothGatt, mtu:Int, statusCode:Int) {
+                g.discoverServices()
+            }
+            private fun subscribe(g:BluetoothGatt, characteristic:BluetoothGattCharacteristic) {
+                val enabled = g.setCharacteristicNotification(characteristic,true)
+                if (!enabled) {
+                    status = "Could not enable scale notifications. Disconnect and retry."
+                    return
+                }
+                val descriptor = characteristic.getDescriptor(DOT_CCCD)
+                if (descriptor == null) {
+                    connected = true
+                    status = "Connected to $name. Waiting for weight…"
+                } else {
+                    val result = if (Build.VERSION.SDK_INT >= 33)
+                        g.writeDescriptor(descriptor,BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+                    else {
+                        descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                        g.writeDescriptor(descriptor)
+                    }
+                    if (!result && Build.VERSION.SDK_INT < 33) status = "Could not subscribe to scale updates."
+                }
             }
             override fun onServicesDiscovered(g:BluetoothGatt,s:Int) {
-                val service=g.getService(DOT_SERVICE)
-                val n=service?.getCharacteristic(DOT_NOTIFY)
-                val w=service?.getCharacteristic(DOT_WRITE)
-                if(n==null || w==null) { status="This device does not expose the Dot BLE service."; g.disconnect(); return }
-                writer=w
-                g.setCharacteristicNotification(n,true)
-                val d=n.getDescriptor(DOT_CCCD)
-                if(d!=null) {
-                    if(Build.VERSION.SDK_INT>=33) g.writeDescriptor(d,BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
-                    else { d.value=BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE; g.writeDescriptor(d) }
+                val service = g.getService(DOT_SERVICE)
+                val notify = service?.getCharacteristic(DOT_NOTIFY)
+                val write = service?.getCharacteristic(DOT_WRITE)
+                if (notify != null && write != null) {
+                    standardScale = false
+                    writer = write
+                    subscribe(g,notify)
+                    return
                 }
-                connected=true
-                status="Connected to $name"
+                val standardService = g.getService(WEIGHT_SERVICE)
+                val measurement = standardService?.getCharacteristic(WEIGHT_MEASUREMENT)
+                if (measurement != null) {
+                    standardScale = true
+                    writer = null
+                    subscribe(g,measurement)
+                    status = "Found a standard Bluetooth weight scale. Enabling live readings…"
+                    return
+                }
+                status = "Connected, but this scale uses an unsupported Bluetooth protocol."
+                g.disconnect()
             }
-            private fun decode(v:ByteArray) {
-                if(v.size>=17 && v[0]==0xA5.toByte() && v[1]==0x5A.toByte() && v[3]==0x01.toByte()) {
-                    val raw=((v[6].toInt() and 255) shl 24) or ((v[7].toInt() and 255) shl 16) or ((v[8].toInt() and 255) shl 8) or (v[9].toInt() and 255)
-                    val measuredWeight = raw / 10.0
-                    val sampleTime = SystemClock.elapsedRealtime()
-                    val previous = previousSample
-                    if (previous != null) {
-                        val elapsedMs = sampleTime - previous.first
-                        val weightChange = measuredWeight - previous.second
-                        if (elapsedMs in 100..2500 && weightChange >= 0.0) {
-                            flowReadings.add(weightChange / (elapsedMs / 1000.0))
-                            while (flowReadings.size > 5) flowReadings.removeAt(0)
-                            flowRate = flowReadings.average()
-                        } else {
-                            flowReadings.clear()
-                            flowRate = 0.0
+            override fun onDescriptorWrite(g:BluetoothGatt, descriptor:BluetoothGattDescriptor, statusCode:Int) {
+                if (statusCode == BluetoothGatt.GATT_SUCCESS) {
+                    connected = true
+                    status = if (standardScale) "Connected to standard Bluetooth scale."
+                        else "Connected to $name"
+                } else {
+                    connected = false
+                    status = "Scale found, but enabling live updates failed (GATT $statusCode)."
+                }
+            }
+            private fun handleNotification(characteristic:BluetoothGattCharacteristic, value:ByteArray) {
+                if (characteristic.uuid == DOT_NOTIFY) {
+                    dotDecoder.accept(value).forEach { event ->
+                        when (event) {
+                            is ScaleProtocols.TimemoreEvent.Weight -> {
+                                weight = event.grams
+                                flowRate = event.flowGramsPerSecond.coerceIn(0.0,99.9)
+                                seconds = event.seconds
+                            }
+                            is ScaleProtocols.TimemoreEvent.Battery -> battery = event.percent
                         }
                     }
-                    previousSample = sampleTime to measuredWeight
-                    weight = measuredWeight
-                    seconds=((v[12].toInt() and 255) shl 8) or (v[13].toInt() and 255)
+                } else if (characteristic.uuid == WEIGHT_MEASUREMENT) {
+                    val measured = ScaleProtocols.decodeStandardWeight(value)
+                    if (measured != null && measured.isFinite()) {
+                        val now = SystemClock.elapsedRealtime()
+                        val previous = previousSample
+                        if (previous != null) {
+                            val elapsed = now - previous.first
+                            val change = measured - previous.second
+                            flowRate = if (elapsed in 100..2500 && change >= 0.0)
+                                (change / (elapsed / 1000.0)).coerceIn(0.0,99.9) else 0.0
+                        }
+                        previousSample = now to measured
+                        weight = measured
+                    }
                 }
-                if(v.size>=8 && v[3]==0x05.toByte()) battery=v.last().toInt() and 255
             }
-            override fun onCharacteristicChanged(g:BluetoothGatt,c:BluetoothGattCharacteristic) { c.value?.let { decode(it) } }
-            override fun onCharacteristicChanged(g:BluetoothGatt,c:BluetoothGattCharacteristic,value:ByteArray) { decode(value) }
+            override fun onCharacteristicChanged(g:BluetoothGatt,c:BluetoothGattCharacteristic) {
+                c.value?.let { handleNotification(c,it) }
+            }
+            override fun onCharacteristicChanged(g:BluetoothGatt,c:BluetoothGattCharacteristic,value:ByteArray) {
+                handleNotification(c,value)
+            }
         },BluetoothDevice.TRANSPORT_LE)
     }
     val scanCb = remember {
