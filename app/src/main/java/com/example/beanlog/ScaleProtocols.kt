@@ -1,0 +1,75 @@
+package com.example.beanlog
+
+import java.util.UUID
+
+/** Protocol adapters for vendor-specific and Bluetooth SIG weight scales. */
+internal object ScaleProtocols {
+    val TIMEMORE_SERVICE = UUID.fromString("0000fff0-0000-1000-8000-00805f9b34fb")
+    val TIMEMORE_NOTIFY = UUID.fromString("0000fff1-0000-1000-8000-00805f9b34fb")
+    val TIMEMORE_WRITE = UUID.fromString("0000fff2-0000-1000-8000-00805f9b34fb")
+    val CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
+    val STANDARD_WEIGHT_SERVICE = UUID.fromString("0000181d-0000-1000-8000-00805f9b34fb")
+    val STANDARD_WEIGHT_MEASUREMENT = UUID.fromString("00002a9d-0000-1000-8000-00805f9b34fb")
+
+    sealed class TimemoreEvent {
+        data class Weight(val grams: Double, val flowGramsPerSecond: Double, val seconds: Int) : TimemoreEvent()
+        data class Battery(val percent: Int) : TimemoreEvent()
+    }
+
+    /** Handles fragmented and coalesced notifications from the Dot byte stream. */
+    class TimemoreDecoder {
+        private var pending = ByteArray(0)
+        fun reset() { pending = ByteArray(0) }
+
+        fun accept(chunk: ByteArray): List<TimemoreEvent> {
+            if (chunk.isEmpty()) return emptyList()
+            pending += chunk
+            if (pending.size > 512) pending = pending.copyOfRange(pending.size - 128, pending.size)
+            val events = mutableListOf<TimemoreEvent>()
+            while (true) {
+                var start = -1
+                for (i in 0 until pending.size - 1) {
+                    if (pending[i] == 0xA5.toByte() && pending[i + 1] == 0x5A.toByte()) { start = i; break }
+                }
+                if (start < 0) {
+                    pending = if (pending.lastOrNull() == 0xA5.toByte()) byteArrayOf(0xA5.toByte()) else ByteArray(0)
+                    break
+                }
+                if (start > 0) pending = pending.copyOfRange(start, pending.size)
+                if (pending.size < 6) break
+                val payloadLength = ((pending[4].toInt() and 255) shl 8) or (pending[5].toInt() and 255)
+                if (payloadLength > 64) { pending = pending.copyOfRange(1, pending.size); continue }
+                val frameLength = 8 + payloadLength
+                if (pending.size < frameLength) break
+                val frame = pending.copyOfRange(0, frameLength)
+                pending = pending.copyOfRange(frameLength, pending.size)
+                if (frame[2] != 0x01.toByte()) continue
+                val p = frame.copyOfRange(6, 6 + payloadLength)
+                when (frame[3].toInt() and 255) {
+                    0x01 -> if (p.size >= 8) {
+                        val rawWeight = ((p[0].toInt() and 255) shl 24) or ((p[1].toInt() and 255) shl 16) or
+                            ((p[2].toInt() and 255) shl 8) or (p[3].toInt() and 255)
+                        val rawFlow = (((p[4].toInt() and 255) shl 8) or (p[5].toInt() and 255)).toShort().toInt()
+                        val timer = ((p[6].toInt() and 255) shl 8) or (p[7].toInt() and 255)
+                        events += TimemoreEvent.Weight(rawWeight / 10.0, rawFlow / 10.0, timer)
+                    }
+                    0x05 -> if (p.size >= 2) events += TimemoreEvent.Battery(p[1].toInt() and 255)
+                }
+            }
+            return events
+        }
+    }
+
+    /** Bluetooth SIG Weight Measurement (0x2A9D), encoded as IEEE-11073 SFLOAT. */
+    fun decodeStandardWeight(data: ByteArray): Double? {
+        if (data.size < 3) return null
+        val flags = data[0].toInt() and 255
+        val raw = (data[1].toInt() and 255) or ((data[2].toInt() and 255) shl 8)
+        var mantissa = raw and 0x0fff
+        if (mantissa >= 0x0800) mantissa -= 0x1000
+        var exponent = (raw shr 12) and 0x0f
+        if (exponent >= 0x08) exponent -= 0x10
+        val value = mantissa * Math.pow(10.0, exponent.toDouble())
+        return if ((flags and 1) == 0) value * 1000.0 else value * 453.59237
+    }
+}
