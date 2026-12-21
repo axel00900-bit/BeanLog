@@ -70,3 +70,10 @@ This changelog records the BeanLog changes implemented on this date.
 - Restored a shuffled roaster order each time the roaster directory is opened, while keeping the saved search and filters.
 - Replaced the incorrect three-slot Roasters / Add / Scale bar on the roaster directory with a single **My Beans** return bar.
 - Home-screen bean cards for beans without active bags still need a clarified overlap layout before changing their presentation.
+
+
+## Bean card layout clarification — 21 December 2026
+
+- Home-screen beans with active bags remain in the regular vertical list.
+- Beans with no active bags are grouped into a horizontally swipeable overlapping card stack.
+- Restored finished bags inside bean details to the original expandable vertical list.
