@@ -129,11 +129,14 @@ fun ScaleScreen(onBack: () -> Unit) {
                     connected = true
                     status = "Connected to $name. Waiting for weight…"
                 } else {
+                    val enableValue = if ((characteristic.properties and BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0 &&
+                        (characteristic.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY) == 0)
+                        BluetoothGattDescriptor.ENABLE_INDICATION_VALUE else BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
                     if (Build.VERSION.SDK_INT >= 33) {
-                        val result = g.writeDescriptor(descriptor,BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+                        val result = g.writeDescriptor(descriptor,enableValue)
                         if (result != BluetoothStatusCodes.SUCCESS) status = "Could not subscribe to scale updates (code $result)."
                     } else {
-                        descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                        descriptor.value = enableValue
                         if (!g.writeDescriptor(descriptor)) status = "Could not subscribe to scale updates."
                     }
                 }
