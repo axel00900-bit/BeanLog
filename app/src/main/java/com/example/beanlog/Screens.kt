@@ -411,8 +411,10 @@ fun App(dao: BeanDao, initialBeanId: Long? = null, initialBagId: Long? = null, i
                 BeanList(dao, onOpen = { nav.navigate("detail/$it/false/0/0") },
                     onAdd = { nav.navigate("edit/0") },
                     onRoasters = { nav.navigate("roasters/${System.currentTimeMillis()}") },
+                    onScale = { nav.navigate("scale") },
                     onInsights = { nav.navigate("insights") }, darkMode = darkMode, onThemeChange = onThemeChange)
             }
+            composable("scale") { ScaleScreen(onBack = { nav.popBackStack() }) }
             composable("roasters/{session}") {
                 RoasterDirectoryScreen(dao, onBack = { nav.popBackStack() })
             }
@@ -1984,7 +1986,8 @@ private fun SectionSwitchBar(
     label: String,
     isRoasters: Boolean,
     onClick: () -> Unit,
-    onAdd: (() -> Unit)? = null
+    onAdd: (() -> Unit)? = null,
+    onScale: (() -> Unit)? = null
 ) {
     Surface(
         color = Color.Transparent,
@@ -2022,6 +2025,18 @@ private fun SectionSwitchBar(
                     }
                     Spacer(Modifier.width(8.dp))
                     Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
+                }
+            }
+            if (onScale != null) {
+                Surface(onClick = onScale, modifier = Modifier.width(104.dp).height(54.dp),
+                    color = BeanLogNavButtonSurface, contentColor = BeanLogNavButtonText,
+                    shape = MaterialTheme.shapes.large, shadowElevation = 2.dp) {
+                    Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center) {
+                        Icon(Icons.Default.Scale, contentDescription = "Scale", modifier = Modifier.size(21.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Scale", style = MaterialTheme.typography.labelLarge)
+                    }
                 }
             }
             if (onAdd != null) {
@@ -2102,7 +2117,7 @@ private fun sortBeanRows(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BeanList(dao: BeanDao, onOpen: (Long) -> Unit, onAdd: () -> Unit, onRoasters: () -> Unit, onInsights: () -> Unit, darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
+fun BeanList(dao: BeanDao, onOpen: (Long) -> Unit, onAdd: () -> Unit, onRoasters: () -> Unit, onScale: () -> Unit, onInsights: () -> Unit, darkMode: Boolean, onThemeChange: (Boolean) -> Unit) {
     val beans by dao.beansWithLatestBag().collectAsState(emptyList())
     val context = LocalContext.current
     val sortPrefs = remember(context) { context.getSharedPreferences("beanlog_settings", Context.MODE_PRIVATE) }
@@ -2185,7 +2200,7 @@ fun BeanList(dao: BeanDao, onOpen: (Long) -> Unit, onAdd: () -> Unit, onRoasters
             )
         },
         bottomBar = {
-            SectionSwitchBar(label = "Roasters", isRoasters = false, onClick = onRoasters, onAdd = onAdd)
+            SectionSwitchBar(label = "Roasters", isRoasters = false, onClick = onRoasters, onAdd = onAdd, onScale = onScale)
         }
     ) { pad ->
         LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(12.dp),
