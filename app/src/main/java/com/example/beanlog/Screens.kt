@@ -2329,21 +2329,8 @@ fun BeanList(dao: BeanDao, onOpen: (Long) -> Unit, onAdd: () -> Unit, onRoasters
             items(sortedBeans.filter { it.second > 0 }, key = { it.first.id }) { (b, count, beanLiked) ->
                 BeanHomeCard(b, count, beanLiked, onOpen)
             }
-            val inactiveBeans = sortedBeans.filter { it.second == 0 }
-            if (inactiveBeans.isNotEmpty()) {
-                item {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy((-12).dp)
-                    ) {
-                        inactiveBeans.forEachIndexed { index, (b, count, beanLiked) ->
-                            BeanHomeCard(
-                                b, count, beanLiked, onOpen,
-                                Modifier.zIndex(-index.toFloat())
-                            )
-                        }
-                    }
-                }
+            items(sortedBeans.filter { it.second == 0 }, key = { it.first.id }) { (b, count, beanLiked) ->
+                BeanHomeCard(b, count, beanLiked, onOpen)
             }
         }
     }
