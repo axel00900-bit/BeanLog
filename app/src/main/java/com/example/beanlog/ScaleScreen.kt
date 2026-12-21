@@ -266,7 +266,7 @@ fun ScaleScreen(onBack: () -> Unit) {
             // Prefer legacy 1M advertisements as used by many small BLE peripherals.
             // This avoids relying on extended advertising support/quirks in phone chipsets.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                settingsBuilder.setLegacy(true).setPhy(ScanSettings.PHY_LE_1M)
+                settingsBuilder.setLegacy(true).setPhy(BluetoothDevice.PHY_LE_1M)
             }
             scanner.startScan(null,settingsBuilder.build(),scanCb)
         } catch (e: SecurityException) {
