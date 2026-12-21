@@ -2325,29 +2325,19 @@ fun BeanList(dao: BeanDao, onOpen: (Long) -> Unit, onAdd: () -> Unit, onRoasters
                     }
                 }
             }
-            items(sortedBeans, key = { it.first.id }) { (b, count, beanLiked) ->
-                Card(onClick = { onOpen(b.id) }, modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (count == 0) CoffeeCard.copy(alpha = 0.78f) else CoffeeCard,
-                        contentColor = CoffeeCardText
-                    ),
-                    border = BorderStroke(1.dp, DarkRoast.copy(alpha = if (count == 0) 0.16f else 0.28f)),
-                    elevation = CardDefaults.cardElevation(defaultElevation = if (count == 0) 1.dp else 5.dp)) {
-                    Row(Modifier.padding(if (count == 0) 8.dp else 12.dp).alpha(if(count==0) .88f else 1f), verticalAlignment=Alignment.CenterVertically) {
-                        val imageSize = if (count == 0) 44.dp else 64.dp
-                        if (b.photoPath != null) BeanPhoto(b.photoPath, Modifier.size(imageSize * 0.9f, imageSize))
-                        else CoffeeBagIcon(Modifier.size(imageSize))
-                        Spacer(Modifier.width(if (count == 0) 8.dp else 12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(b.name, modifier = Modifier.weight(1f), style=if (count == 0) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium)
-                                if (beanLiked) {
-                                    Icon(Icons.Default.CheckCircle, contentDescription = "Liked coffee",
-                                        tint = Color(0xFF27834A), modifier = Modifier.size(22.dp))
-                                }
-                            }
-                            Text("${b.roastery} · ${countryFlag(b.roasteryCountry)}", style=if (count == 0) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium)
-                            Text(b.roastLevel,style=MaterialTheme.typography.labelSmall)
+            items(sortedBeans.filter { it.second > 0 }, key = { it.first.id }) { (b, count, beanLiked) ->
+                BeanHomeCard(b, count, beanLiked, onOpen)
+            }
+            val inactiveBeans = sortedBeans.filter { it.second == 0 }
+            if (inactiveBeans.isNotEmpty()) {
+                item {
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(start = 2.dp, end = 18.dp, top = 4.dp, bottom = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy((-42).dp)
+                    ) {
+                        items(inactiveBeans, key = { it.first.id }) { (b, count, beanLiked) ->
+                            BeanHomeCard(b, count, beanLiked, onOpen, Modifier.width(286.dp))
                         }
                     }
                 }
@@ -2772,18 +2762,16 @@ fun DetailScreen(dao: BeanDao, id: Long, autoOpenAddBag: Boolean = false, openBa
                     Icon(if(showFinishedBags) Icons.Default.ExpandLess else Icons.Default.ExpandMore,null)
                 } }
                 if (showFinishedBags) item {
-                    LazyRow(
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        contentPadding = PaddingValues(start = 4.dp, end = 20.dp, top = 4.dp, bottom = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy((-28).dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(bags.filter { it.isFinished }, key = { it.id }) { bag ->
+                        bags.filter { it.isFinished }.forEach { bag ->
                             BagCard(
                                 dao, b, bag, displayCur,
                                 { editingBag = bag },
                                 { scope.launch { dao.deleteBag(bag) } },
-                                true, bag.id == openBagId, openBrewId,
-                                modifier = Modifier.width(300.dp)
+                                true, bag.id == openBagId, openBrewId
                             )
                         }
                     }
@@ -2821,6 +2809,48 @@ fun DetailScreen(dao: BeanDao, id: Long, autoOpenAddBag: Boolean = false, openBa
     )
     if(showBagDialog) BagDialog(null,{showBagDialog=false}) { scope.launch{dao.saveBag(it.copy(beanId=id));showBagDialog=false} }
     editingBag?.let { bag -> BagDialog(bag,{editingBag=null}) { scope.launch{dao.saveBag(it.copy(beanId=id));editingBag=null} } }
+}
+
+@Composable
+private fun BeanHomeCard(
+    bean: Bean,
+    openBagCount: Int,
+    beanLiked: Boolean,
+    onOpen: (Long) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        onClick = { onOpen(bean.id) },
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = if (openBagCount == 0) CoffeeCard.copy(alpha = 0.78f) else CoffeeCard,
+            contentColor = CoffeeCardText
+        ),
+        border = BorderStroke(1.dp, DarkRoast.copy(alpha = if (openBagCount == 0) 0.16f else 0.28f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (openBagCount == 0) 1.dp else 5.dp)
+    ) {
+        Row(
+            Modifier.padding(if (openBagCount == 0) 8.dp else 12.dp)
+                .alpha(if (openBagCount == 0) 0.88f else 1f),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val imageSize = if (openBagCount == 0) 44.dp else 64.dp
+            if (bean.photoPath != null) BeanPhoto(bean.photoPath, Modifier.size(imageSize * 0.9f, imageSize))
+            else CoffeeBagIcon(Modifier.size(imageSize))
+            Spacer(Modifier.width(if (openBagCount == 0) 8.dp else 12.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(bean.name, modifier = Modifier.weight(1f), style = if (openBagCount == 0) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium)
+                    if (beanLiked) {
+                        Icon(Icons.Default.CheckCircle, contentDescription = "Liked coffee",
+                            tint = Color(0xFF27834A), modifier = Modifier.size(22.dp))
+                    }
+                }
+                Text("${bean.roastery} · ${countryFlag(bean.roasteryCountry)}", style = if (openBagCount == 0) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium)
+                Text(bean.roastLevel, style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
 }
 
 @Composable
