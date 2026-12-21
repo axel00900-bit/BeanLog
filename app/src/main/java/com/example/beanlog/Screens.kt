@@ -22,6 +22,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -2333,10 +2334,13 @@ fun BeanList(dao: BeanDao, onOpen: (Long) -> Unit, onAdd: () -> Unit, onRoasters
                 item {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy((-30).dp)
+                        verticalArrangement = Arrangement.spacedBy((-12).dp)
                     ) {
-                        inactiveBeans.forEach { (b, count, beanLiked) ->
-                            BeanHomeCard(b, count, beanLiked, onOpen)
+                        inactiveBeans.forEachIndexed { index, (b, count, beanLiked) ->
+                            BeanHomeCard(
+                                b, count, beanLiked, onOpen,
+                                Modifier.zIndex(-index.toFloat())
+                            )
                         }
                     }
                 }
