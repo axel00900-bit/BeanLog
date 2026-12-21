@@ -249,9 +249,25 @@ private fun CoffeeBagIcon(modifier: Modifier = Modifier.size(64.dp)) {
 
 private fun String.num() = replace(',', '.').toDoubleOrNull()
 
+private fun canonicalCountryName(country: String): String {
+    val cleaned = country.trim().substringAfterLast(",").trim()
+    return when (cleaned.lowercase(Locale.ROOT)) {
+        "danmark", "denmark" -> "Denmark"
+        "españa", "espana", "spain" -> "Spain"
+        "holland", "the netherlands", "netherlands" -> "Netherlands"
+        "sverige", "sweden" -> "Sweden"
+        else -> cleaned
+    }
+}
+
 private fun countryFlag(country: String): String {
-    val aliases = mapOf("USA" to "US", "United States" to "US", "UK" to "GB", "England" to "GB",
-        "South Korea" to "KR", "Czech Republic" to "CZ", "Vietnam" to "VN", "Ivory Coast" to "CI")
+    val aliases = mapOf(
+        "USA" to "US", "United States" to "US", "UK" to "GB", "England" to "GB",
+        "South Korea" to "KR", "Czech Republic" to "CZ", "Vietnam" to "VN", "Ivory Coast" to "CI",
+        "Danmark" to "DK", "Denmark" to "DK", "España" to "ES", "Espana" to "ES",
+        "Spain" to "ES", "Holland" to "NL", "The Netherlands" to "NL", "Netherlands" to "NL",
+        "Sverige" to "SE", "Sweden" to "SE"
+    )
     val countryName = country.trim().substringAfterLast(",").trim()
     val code = aliases[countryName] ?: Locale.getISOCountries().firstOrNull {
         Locale("", it).getDisplayCountry(Locale.ENGLISH).equals(countryName, ignoreCase = true)
@@ -1719,21 +1735,32 @@ private fun RoasterDirectoryScreen(dao: BeanDao, onBack: () -> Unit) {
     var countryMenu by remember { mutableStateOf(false) }
     var areaMenu by remember { mutableStateOf(false) }
     val countries = remember(randomizedRoasters) {
-        listOf("All countries") + randomizedRoasters.map { it.country }.distinct().sorted()
+        val canonical = randomizedRoasters.map { canonicalCountryName(it.country) }.distinct().sorted()
+        val aliases = listOf("Denmark", "Danmark", "Spain", "España", "Netherlands", "Holland", "Sweden", "Sverige")
+            .filter { alias -> canonical.any { canonicalCountryName(alias).equals(it, ignoreCase = true) } }
+        listOf("All countries") + (canonical + aliases).distinct()
     }
     val areasForCountry = remember(randomizedRoasters, selectedCountry) {
         if (selectedCountry == "All countries") emptyList()
-        else randomizedRoasters.filter { it.country.equals(selectedCountry, ignoreCase = true) }
+        else randomizedRoasters.filter { canonicalCountryName(it.country).equals(canonicalCountryName(selectedCountry), ignoreCase = true) }
             .map { roasterBroadArea(it) }
             .distinct()
             .sorted()
     }
     val visibleRoasters = randomizedRoasters.filter { roaster ->
+        val countrySearchTerms = when (canonicalCountryName(roaster.country)) {
+            "Denmark" -> listOf("Denmark", "Danmark")
+            "Spain" -> listOf("Spain", "España", "Espana")
+            "Netherlands" -> listOf("Netherlands", "Holland", "The Netherlands")
+            "Sweden" -> listOf("Sweden", "Sverige")
+            else -> listOf(roaster.country)
+        }
         val matchesSearch = search.isBlank() || listOf(roaster.name, roaster.area, roaster.description)
             .any { it.contains(search.trim(), ignoreCase = true) } ||
-            roaster.aliases.any { it.contains(search.trim(), ignoreCase = true) }
+            roaster.aliases.any { it.contains(search.trim(), ignoreCase = true) } ||
+            countrySearchTerms.any { it.contains(search.trim(), ignoreCase = true) }
         val matchesCountry = selectedCountry == "All countries" ||
-            roaster.country.equals(selectedCountry, ignoreCase = true)
+            canonicalCountryName(roaster.country).equals(canonicalCountryName(selectedCountry), ignoreCase = true)
         val matchesArea = selectedArea == "All areas" ||
             roasterBroadArea(roaster).equals(selectedArea, ignoreCase = true)
         matchesSearch && matchesCountry && matchesArea
@@ -1857,11 +1884,15 @@ private fun RoasterDirectoryScreen(dao: BeanDao, onBack: () -> Unit) {
                                     Text("View profile")
                                     Icon(Icons.Default.ChevronRight, contentDescription = null)
                                 }
-                                Text(
-                                    if (roaster.instagram != null) "Instagram ↗" else "Instagram not added",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = DarkRoast.copy(alpha = .7f)
-                                )
+                                if (roaster.instagram != null) {
+                                    TextButton(
+                                        onClick = { uriHandler.openUri(roaster.instagram) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                    ) { Text("Instagram ↗", style = MaterialTheme.typography.labelSmall) }
+                                } else {
+                                    Text("Instagram not added", style = MaterialTheme.typography.labelSmall,
+                                        color = DarkRoast.copy(alpha = .7f))
+                                }
                             }
                         }
                     }
@@ -1872,6 +1903,7 @@ private fun RoasterDirectoryScreen(dao: BeanDao, onBack: () -> Unit) {
             }
         } else {
             val roaster = selectedRoaster!!
+            var showAwards by remember(roaster.name) { mutableStateOf(false) }
             val connectedBeans = beans.filter { row ->
                 val name = row.bean.roastery.trim()
                 name.equals(roaster.name, ignoreCase = true) ||
@@ -1887,16 +1919,25 @@ private fun RoasterDirectoryScreen(dao: BeanDao, onBack: () -> Unit) {
                     Spacer(Modifier.height(4.dp))
                     Text(roaster.description, color = DarkRoast, style = MaterialTheme.typography.bodyLarge)
                     if (roaster.awards.isNotEmpty()) {
-                        Text("Awards & recognition", style = MaterialTheme.typography.titleMedium, color = DarkRoast)
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(
+                            onClick = { showAwards = !showAwards },
+                            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp)
+                        ) {
+                            Text("Awards & recognition (\${roaster.awards.size})", style = MaterialTheme.typography.titleSmall)
+                            Spacer(Modifier.width(4.dp))
+                            Icon(if (showAwards) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = if (showAwards) "Collapse awards" else "Expand awards")
+                        }
+                        if (showAwards) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             roaster.awards.forEach { award ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.Top
                                 ) {
-                                    Text("•", color = DarkRoast)
-                                    Text(award, modifier = Modifier.weight(1f), color = DarkRoast)
+                                    Text("•", color = DarkRoast, style = MaterialTheme.typography.bodySmall)
+                                    Text(award, modifier = Modifier.weight(1f), color = DarkRoast,
+                                        style = MaterialTheme.typography.bodySmall)
                                 }
                             }
                         }
