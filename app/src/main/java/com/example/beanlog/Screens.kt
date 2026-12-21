@@ -22,6 +22,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.Brush
@@ -2260,6 +2262,11 @@ fun BeanList(dao: BeanDao, onOpen: (Long) -> Unit, onAdd: () -> Unit, onRoasters
         sortBeanRows(beans, sortOption, ascending)
             .map { Triple(it.bean, it.openBagCount, it.bean.liked) }
     }
+    val inactiveBeans = remember(sortedBeans) { sortedBeans.filter { it.second == 0 } }
+    var inactiveBeanIndex by remember(inactiveBeans.map { it.first.id }) { mutableIntStateOf(0) }
+    LaunchedEffect(inactiveBeans.size) {
+        if (inactiveBeanIndex >= inactiveBeans.size) inactiveBeanIndex = 0
+    }
 
     Scaffold(
         containerColor = Color.Transparent,
@@ -2329,8 +2336,15 @@ fun BeanList(dao: BeanDao, onOpen: (Long) -> Unit, onAdd: () -> Unit, onRoasters
             items(sortedBeans.filter { it.second > 0 }, key = { it.first.id }) { (b, count, beanLiked) ->
                 BeanHomeCard(b, count, beanLiked, onOpen)
             }
-            items(sortedBeans.filter { it.second == 0 }, key = { it.first.id }) { (b, count, beanLiked) ->
-                BeanHomeCard(b, count, beanLiked, onOpen)
+            if (inactiveBeans.isNotEmpty()) {
+                item(key = "inactive-bean-index") {
+                    InactiveBeanIndex(
+                        beans = inactiveBeans,
+                        selectedIndex = inactiveBeanIndex,
+                        onSelect = { inactiveBeanIndex = it },
+                        onOpen = onOpen
+                    )
+                }
             }
         }
     }
@@ -2799,6 +2813,65 @@ fun DetailScreen(dao: BeanDao, id: Long, autoOpenAddBag: Boolean = false, openBa
     )
     if(showBagDialog) BagDialog(null,{showBagDialog=false}) { scope.launch{dao.saveBag(it.copy(beanId=id));showBagDialog=false} }
     editingBag?.let { bag -> BagDialog(bag,{editingBag=null}) { scope.launch{dao.saveBag(it.copy(beanId=id));editingBag=null} } }
+}
+
+
+@Composable
+private fun InactiveBeanIndex(
+    beans: List<Triple<Bean, Int, Boolean>>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    onOpen: (Long) -> Unit
+) {
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp)) {
+        Text("Resting beans", style = MaterialTheme.typography.titleSmall, color = DarkRoast)
+        Spacer(Modifier.height(8.dp))
+        Box(
+            Modifier.fillMaxWidth().height(104.dp),
+            contentAlignment = Alignment.TopStart
+        ) {
+            val visibleBehind = minOf(3, beans.size - 1)
+            for (depth in visibleBehind downTo 1) {
+                val index = (selectedIndex + depth) % beans.size
+                val (bean, count, liked) = beans[index]
+                BeanHomeCard(
+                    bean, count, liked, onOpen,
+                    Modifier
+                        .offset(x = (depth * 7).dp, y = (depth * 5).dp)
+                        .fillMaxWidth()
+                        .zIndex(-depth.toFloat())
+                        .graphicsLayer {
+                            rotationZ = depth * 1.1f
+                            transformOrigin = TransformOrigin(0f, 0f)
+                        }
+                )
+            }
+            val (bean, count, liked) = beans[selectedIndex]
+            BeanHomeCard(
+                bean, count, liked, onOpen,
+                Modifier.fillMaxWidth().zIndex(2f)
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = { onSelect((selectedIndex - 1 + beans.size) % beans.size) },
+                enabled = beans.size > 1
+            ) { Icon(Icons.Default.ChevronLeft, contentDescription = "Previous bean") }
+            Text(
+                "${selectedIndex + 1} / ${beans.size}",
+                style = MaterialTheme.typography.labelMedium,
+                color = DarkRoast
+            )
+            IconButton(
+                onClick = { onSelect((selectedIndex + 1) % beans.size) },
+                enabled = beans.size > 1
+            ) { Icon(Icons.Default.ChevronRight, contentDescription = "Next bean") }
+        }
+    }
 }
 
 @Composable
