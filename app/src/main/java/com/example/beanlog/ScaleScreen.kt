@@ -3,6 +3,7 @@ package com.example.beanlog
 import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.*
+import android.bluetooth.BluetoothStatusCodes
 import android.bluetooth.le.*
 import android.content.Context
 import android.content.pm.PackageManager
@@ -90,6 +91,10 @@ fun ScaleScreen(onBack: () -> Unit) {
         prefs.edit().putString("last_address",device.address).putString("last_name",device.name ?: "Timemore Black Mirror Dot").apply()
         name = device.name ?: "Timemore Black Mirror Dot"
         status = "Connecting to $name…"
+        if (device.bondState != BluetoothDevice.BOND_BONDED) {
+            status = "Pairing with $name… Accept the Bluetooth pairing prompt if Android shows one."
+            runCatching { device.createBond() }
+        }
         gatt?.close()
         dotDecoder.reset()
         standardScale = false
@@ -103,7 +108,9 @@ fun ScaleScreen(onBack: () -> Unit) {
                 } else {
                     connected = false
                     writer = null
-                    status = "Disconnected. Tap Connect to retry."
+                    status = if (s == 133 || s == 5 || s == 8)
+                        "Bluetooth link failed (GATT $s). Wake the scale and, if it is paired to another phone, put it into pairing mode before retrying."
+                    else "Disconnected (GATT $s). Tap Connect to retry."
                     dotDecoder.reset()
                     g.close()
                 }
@@ -122,13 +129,13 @@ fun ScaleScreen(onBack: () -> Unit) {
                     connected = true
                     status = "Connected to $name. Waiting for weight…"
                 } else {
-                    val result = if (Build.VERSION.SDK_INT >= 33)
-                        g.writeDescriptor(descriptor,BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
-                    else {
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        val result = g.writeDescriptor(descriptor,BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+                        if (result != BluetoothStatusCodes.SUCCESS) status = "Could not subscribe to scale updates (code $result)."
+                    } else {
                         descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-                        g.writeDescriptor(descriptor)
+                        if (!g.writeDescriptor(descriptor)) status = "Could not subscribe to scale updates."
                     }
-                    if (!result && Build.VERSION.SDK_INT < 33) status = "Could not subscribe to scale updates."
                 }
             }
             override fun onServicesDiscovered(g:BluetoothGatt,s:Int) {
@@ -279,7 +286,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                 if(battery>=0) Text("Battery $battery%")
             } }
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                Button(onClick={send(0x0D);flowReadings.clear();flowRate=0.0;previousSample=null},enabled=connected,modifier=Modifier.weight(1f)){Text("Tare")}
+                Button(onClick={send(0x0D);flowReadings.clear();flowRate=0.0;previousSample=null},enabled=connected && !standardScale,modifier=Modifier.weight(1f)){Text("Tare")}
                 OutlinedButton(onClick={scan()},modifier=Modifier.weight(1f)){Icon(Icons.Default.BluetoothSearching,null);Text("Connect")}
             }
             found.forEach { d -> OutlinedButton(onClick={adapter?.bluetoothLeScanner?.stopScan(scanCb);scanning=false;connect(d)},modifier=Modifier.fillMaxWidth()) { Text(d.name ?: "Timemore Dot • ${d.address.takeLast(5)}") } }
