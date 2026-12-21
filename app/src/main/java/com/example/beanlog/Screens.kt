@@ -1923,7 +1923,7 @@ private fun RoasterDirectoryScreen(dao: BeanDao, onBack: () -> Unit) {
                             onClick = { showAwards = !showAwards },
                             contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp)
                         ) {
-                            Text("Awards & recognition (\${roaster.awards.size})", style = MaterialTheme.typography.titleSmall)
+                            Text("Awards & recognition (${roaster.awards.size})", style = MaterialTheme.typography.titleSmall)
                             Spacer(Modifier.width(4.dp))
                             Icon(if (showAwards) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                                 contentDescription = if (showAwards) "Collapse awards" else "Expand awards")
