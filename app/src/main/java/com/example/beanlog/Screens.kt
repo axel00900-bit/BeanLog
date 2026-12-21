@@ -1718,7 +1718,7 @@ private fun RoasterDirectoryScreen(dao: BeanDao, onBack: () -> Unit) {
     val directoryPrefs = remember(context) {
         context.getSharedPreferences("beanlog_roaster_directory", Context.MODE_PRIVATE)
     }
-    val randomizedRoasters = remember { ROASTERS }
+    val randomizedRoasters = remember { ROASTERS.shuffled() }
     var selectedRoaster by remember { mutableStateOf<RoasterProfile?>(null) }
     var search by remember { mutableStateOf(directoryPrefs.getString("search", "") ?: "") }
     var selectedCountry by remember { mutableStateOf(directoryPrefs.getString("country", "All countries") ?: "All countries") }
@@ -1770,7 +1770,30 @@ private fun RoasterDirectoryScreen(dao: BeanDao, onBack: () -> Unit) {
     Scaffold(
         containerColor = Color.Transparent,
         bottomBar = {
-            SectionSwitchBar(label = "My Beans", isRoasters = true, onClick = onBack)
+            Surface(
+                modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+                color = BeanLogNavButtonSurface,
+                contentColor = BeanLogNavButtonText,
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+                shadowElevation = 8.dp
+            ) {
+                Surface(
+                    onClick = onBack,
+                    modifier = Modifier.fillMaxWidth().height(68.dp),
+                    color = Color.Transparent,
+                    contentColor = BeanLogNavButtonText
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.ArrowBack, contentDescription = "Back to My Beans")
+                        Spacer(Modifier.width(8.dp))
+                        Text("My Beans", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
         },
         topBar = {
             TopAppBar(
