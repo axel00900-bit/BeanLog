@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
@@ -2747,8 +2748,22 @@ fun DetailScreen(dao: BeanDao, id: Long, autoOpenAddBag: Boolean = false, openBa
                     Text("Finished bags (${bags.count{it.isFinished}})")
                     Icon(if(showFinishedBags) Icons.Default.ExpandLess else Icons.Default.ExpandMore,null)
                 } }
-                if(showFinishedBags) items(bags.filter{it.isFinished},key={it.id}) { bag ->
-                    BagCard(dao,b,bag,displayCur,{editingBag=bag},{scope.launch{dao.deleteBag(bag)}},true, bag.id == openBagId, openBrewId)
+                if (showFinishedBags) item {
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(start = 4.dp, end = 20.dp, top = 4.dp, bottom = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy((-28).dp)
+                    ) {
+                        items(bags.filter { it.isFinished }, key = { it.id }) { bag ->
+                            BagCard(
+                                dao, b, bag, displayCur,
+                                { editingBag = bag },
+                                { scope.launch { dao.deleteBag(bag) } },
+                                true, bag.id == openBagId, openBrewId,
+                                modifier = Modifier.width(300.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -2786,7 +2801,7 @@ fun DetailScreen(dao: BeanDao, id: Long, autoOpenAddBag: Boolean = false, openBa
 }
 
 @Composable
-private fun BagCard(dao:BeanDao,bean:Bean,bag:Bag,cur:String?,edit:()->Unit,delete:()->Unit,muted:Boolean=false,initiallyShowHistory:Boolean=false,focusBrewId:Long?=null) {
+private fun BagCard(dao:BeanDao,bean:Bean,bag:Bag,cur:String?,edit:()->Unit,delete:()->Unit,muted:Boolean=false,initiallyShowHistory:Boolean=false,focusBrewId:Long?=null,modifier:Modifier=Modifier) {
  val shots by dao.shots(bag.id).collectAsState(emptyList())
  val scope=rememberCoroutineScope(); val context=LocalContext.current
  var add by remember{mutableStateOf(false)}
@@ -2796,7 +2811,7 @@ private fun BagCard(dao:BeanDao,bean:Bean,bag:Bag,cur:String?,edit:()->Unit,dele
  var showRemainingEditor by remember{mutableStateOf(false)}
  var remainingDraft by remember(bag.id, bag.remainingWeightG){mutableStateOf(money(bag.remainingWeightG))}
  var askFinishBag by remember{mutableStateOf(false)}
- Card(onClick={showHistory=true},modifier=Modifier.fillMaxWidth(),
+ Card(onClick={showHistory=true},modifier=modifier.fillMaxWidth(),
   colors=CardDefaults.cardColors(containerColor=LatteVariant),
   elevation=CardDefaults.cardElevation(defaultElevation=0.dp)) {
   Column(Modifier.padding(12.dp).alpha(if(muted) 0.55f else 1f),verticalArrangement=Arrangement.spacedBy(5.dp)) {
