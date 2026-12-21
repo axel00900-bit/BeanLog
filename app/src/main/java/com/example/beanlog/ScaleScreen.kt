@@ -61,7 +61,7 @@ fun ScaleScreen(onBack: () -> Unit) {
     var status by remember { mutableStateOf("Connect your Timemore Black Mirror Dot.") }
     var name by remember { mutableStateOf(prefs.getString("last_name", "Timemore Black Mirror Dot") ?: "Timemore Black Mirror Dot") }
     var battery by remember { mutableIntStateOf(-1) }
-    var found by remember { mutableStateOf<List<BluetoothDevice>>(emptyList()) }
+    var found by remember { mutableStateOf<List<ScanResult>>(emptyList()) }
     var gatt by remember { mutableStateOf<BluetoothGatt?>(null) }
     var writer by remember { mutableStateOf<BluetoothGattCharacteristic?>(null) }
     var dose by remember { mutableStateOf<Double?>(null) }
@@ -218,17 +218,17 @@ fun ScaleScreen(onBack: () -> Unit) {
             override fun onScanResult(type:Int,result:ScanResult) {
                 mainHandler.post {
                     val d=result.device
-                    found=(found.filterNot { it.address==d.address }+d).takeLast(20)
-                    status = "Found ${found.size} nearby Bluetooth device(s)."
+                    found=(found.filterNot { it.device.address==d.address }+result).takeLast(40)
+                    status = "Found ${found.size} Bluetooth LE device(s)."
                 }
             }
             override fun onBatchScanResults(results: MutableList<ScanResult>) {
                 mainHandler.post {
                     results.forEach { result ->
                         val d = result.device
-                        found = (found.filterNot { it.address == d.address } + d).takeLast(20)
+                        found = (found.filterNot { it.device.address == d.address } + result).takeLast(40)
                     }
-                    if (found.isNotEmpty()) status = "Found ${found.size} nearby Bluetooth device(s)."
+                    if (found.isNotEmpty()) status = "Found ${found.size} Bluetooth LE device(s)."
                 }
             }
             override fun onScanFailed(code:Int) {
@@ -307,8 +307,8 @@ fun ScaleScreen(onBack: () -> Unit) {
             if (scanning) {
                 runCatching { adapter?.bluetoothLeScanner?.stopScan(scanCb) }
                 scanning = false
-                status = if (found.isEmpty()) "No nearby Bluetooth devices found. Keep the scale awake and try again."
-                    else "Select your Timemore scale from the devices below."
+                status = if (found.isEmpty()) "No Bluetooth LE advertisements received. Keep the scale awake and try again."
+                    else "Select the scale from the Bluetooth LE devices below."
             }
         }
     }
@@ -321,7 +321,7 @@ fun ScaleScreen(onBack: () -> Unit) {
             Text("TIMEMORE BLACK MIRROR DOT",style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold)
             Text(if(connected) "Connected" else if(scanning) "Searching…" else "Not connected",style=MaterialTheme.typography.titleMedium)
             Text(status,style=MaterialTheme.typography.bodySmall)
-            Text(if (scanning) "Scanning without device filters…" else "Devices detected in this scan: ${found.size}",
+            Text(if (scanning) "Scanning all Bluetooth LE advertisements (no device or service filters)…" else "Bluetooth LE devices detected: ${found.size}",
                 style=MaterialTheme.typography.labelSmall, color=MaterialTheme.colorScheme.onSurfaceVariant)
             Card(Modifier.fillMaxWidth()) { Column(Modifier.fillMaxWidth().padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally) {
                 Text("LIVE WEIGHT",style=MaterialTheme.typography.labelMedium)
@@ -335,7 +335,19 @@ fun ScaleScreen(onBack: () -> Unit) {
                 Button(onClick={send(0x0D);flowReadings.clear();flowRate=0.0;previousSample=null},enabled=connected && !standardScale,modifier=Modifier.weight(1f)){Text("Tare")}
                 OutlinedButton(onClick={scan()},modifier=Modifier.weight(1f)){Icon(Icons.Default.BluetoothSearching,null);Text("Connect")}
             }
-            found.forEach { d -> OutlinedButton(onClick={adapter?.bluetoothLeScanner?.stopScan(scanCb);scanning=false;connect(d)},modifier=Modifier.fillMaxWidth()) { Text(d.name ?: "Timemore Dot • ${d.address.takeLast(5)}") } }
+            found.forEach { result ->
+                val device = result.device
+                val deviceName = device.name ?: result.scanRecord?.deviceName ?: "Unnamed BLE device"
+                OutlinedButton(
+                    onClick = { adapter?.bluetoothLeScanner?.stopScan(scanCb); scanning = false; connect(device) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.fillMaxWidth()) {
+                        Text(deviceName)
+                        Text("${device.address} • RSSI ${result.rssi} dBm", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
             Card(Modifier.fillMaxWidth()) { Column(Modifier.fillMaxWidth().padding(18.dp),horizontalAlignment=Alignment.CenterHorizontally) {
                 Text("BREW TIMER",style=MaterialTheme.typography.labelMedium)
                 Text("%d:%02d".format(seconds/60,seconds%60),style=MaterialTheme.typography.headlineLarge)
