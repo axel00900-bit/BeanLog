@@ -77,3 +77,9 @@ This changelog records the BeanLog changes implemented on this date.
 - Home-screen beans with active bags remain in the regular vertical list.
 - Beans with no active bags are grouped into a gently vertically overlapping card stack, with the first card drawn above the cards beneath it.
 - Restored finished bags inside bean details to the original expandable vertical list.
+
+
+### Follow-up: bean list layout
+- Removed the inactive-bean vertical overlap/stack on the home screen.
+- Beans without active bags now appear as regular individual list cards again.
+- Finished bags remain in their original expandable vertical list.
