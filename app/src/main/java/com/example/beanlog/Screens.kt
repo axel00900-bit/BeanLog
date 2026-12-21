@@ -7,6 +7,7 @@ import android.os.Build
 import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -1696,12 +1697,25 @@ private fun RoasterDirectoryScreen(dao: BeanDao, onBack: () -> Unit) {
     val context = LocalContext.current
     val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     val beans by dao.beansWithLatestBag().collectAsState(emptyList())
-    // The order is shuffled for each fresh directory entry, then remains stable while browsing.
-    val randomizedRoasters = remember { ROASTERS.shuffled() }
+    // Keep the directory's last search and filters when navigating away and reopening it.
+    val directoryPrefs = remember(context) {
+        context.getSharedPreferences("beanlog_roaster_directory", Context.MODE_PRIVATE)
+    }
+    val randomizedRoasters = remember { ROASTERS }
     var selectedRoaster by remember { mutableStateOf<RoasterProfile?>(null) }
-    var search by remember { mutableStateOf("") }
-    var selectedCountry by remember { mutableStateOf("All countries") }
-    var selectedArea by remember { mutableStateOf("All areas") }
+    var search by remember { mutableStateOf(directoryPrefs.getString("search", "") ?: "") }
+    var selectedCountry by remember { mutableStateOf(directoryPrefs.getString("country", "All countries") ?: "All countries") }
+    var selectedArea by remember { mutableStateOf(directoryPrefs.getString("area", "All areas") ?: "All areas") }
+    LaunchedEffect(search, selectedCountry, selectedArea) {
+        directoryPrefs.edit()
+            .putString("search", search)
+            .putString("country", selectedCountry)
+            .putString("area", selectedArea)
+            .apply()
+    }
+    BackHandler(enabled = selectedRoaster != null) {
+        selectedRoaster = null
+    }
     var countryMenu by remember { mutableStateOf(false) }
     var areaMenu by remember { mutableStateOf(false) }
     val countries = remember(randomizedRoasters) {
