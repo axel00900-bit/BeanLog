@@ -75,5 +75,5 @@ This changelog records the BeanLog changes implemented on this date.
 ## Bean card layout clarification — 21 December 2026
 
 - Home-screen beans with active bags remain in the regular vertical list.
-- Beans with no active bags are grouped into a horizontally swipeable overlapping card stack.
+- Beans with no active bags are grouped into a vertically overlapping card stack.
 - Restored finished bags inside bean details to the original expandable vertical list.
