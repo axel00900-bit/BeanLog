@@ -2327,7 +2327,7 @@ fun BeanList(dao: BeanDao, onOpen: (Long) -> Unit, onAdd: () -> Unit, onRoasters
                 BeanHomeCard(b, beanLiked, onOpen)
             }
             items(sortedBeans.filter { it.second == 0 }, key = { it.first.id }) { (b, count, beanLiked) ->
-                BeanHomeCard(b, count, beanLiked, onOpen)
+                BeanHomeCard(b, beanLiked, onOpen)
             }
         }
     }
