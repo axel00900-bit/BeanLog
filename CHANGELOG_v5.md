@@ -34,6 +34,11 @@ This changelog records the BeanLog changes implemented on this date.
   - **Scale** on the right.
 - Added rounded top corners and a subtle shadow to the bar.
 
+### Roaster directory usability
+- Made awards and recognition expandable and reduced the text size when expanded.
+- Added direct Instagram links to each roaster card in the directory.
+- Added country-name aliases for Denmark/Danmark, Spain/España, Netherlands/Holland and Sweden/Sverige in country filters, search and flag display.
+
 ## Maintenance
 - Renamed the scale yield state variable to `yieldWeight` to avoid a Kotlin naming conflict and updated its references.
 - Triggered an additional Android CI build without changing application source code.
