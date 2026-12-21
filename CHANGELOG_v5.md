@@ -6,6 +6,9 @@ This changelog records the BeanLog changes implemented on this date.
 ## Added
 
 ### Standalone Timemore Black Mirror Dot scale screen
+- Improved Bluetooth discovery by scanning without a service-UUID filter, allowing discovery when the scale does not advertise its service UUID in scan packets.
+- Added a bounded scan duration, duplicate-scan protection, and clearer messages for Android Bluetooth scan failures.
+- Added a smoothed live flow-rate readout in grams per second, calculated from successive scale weight samples and reset when taring or resetting the timer.
 - Added a dedicated scale screen with Bluetooth Low Energy scanning, connection, and service discovery.
 - Added live weight display in grams and a tare control.
 - Added a brew timer with start, pause, and reset controls.
