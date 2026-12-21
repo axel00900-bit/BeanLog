@@ -83,3 +83,10 @@ This changelog records the BeanLog changes implemented on this date.
 - Removed the inactive-bean vertical overlap/stack on the home screen.
 - Beans without active bags now appear as regular individual list cards again.
 - Finished bags remain in their original expandable vertical list.
+
+
+### Inactive bean browser: rotary flip-book style
+- Replaced the plain inactive-bean list with a compact rotary address-book-inspired card index.
+- The selected bean sits at the front, with the next few bean cards fanned behind it.
+- Previous/next controls flip through beans; opening the front card still opens its bean details.
+- Beans with active bags and the finished-bag list are unchanged.
