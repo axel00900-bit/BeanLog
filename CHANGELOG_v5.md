@@ -39,6 +39,13 @@ This changelog records the BeanLog changes implemented on this date.
 - Added direct Instagram links to each roaster card in the directory.
 - Added country-name aliases for Denmark/Danmark, Spain/España, Netherlands/Holland and Sweden/Sverige in country filters, search and flag display.
 
+### Finished bags
+- Changed the finished-bag section to a horizontally swipeable row of overlapping bag cards. Open bags remain in the regular vertical list.
+
+### Add Bag prompt behavior
+- Confirmed in the navigation and detail-screen code that the initial prompt is passed only after a bean is newly created.
+- The prompt is guarded by a per-bean persistent preference, so editing or reopening an existing bean does not trigger it again. Runtime behavior still needs user-device confirmation.
+
 ## Maintenance
 - Renamed the scale yield state variable to `yieldWeight` to avoid a Kotlin naming conflict and updated its references.
 - Triggered an additional Android CI build without changing application source code.
