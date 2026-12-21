@@ -53,7 +53,7 @@ fun ScaleScreen(onBack: () -> Unit) {
     var gatt by remember { mutableStateOf<BluetoothGatt?>(null) }
     var writer by remember { mutableStateOf<BluetoothGattCharacteristic?>(null) }
     var dose by remember { mutableStateOf<Double?>(null) }
-    var yield by remember { mutableStateOf<Double?>(null) }
+    var yieldWeight by remember { mutableStateOf<Double?>(null) }
 
     fun permitted(): Boolean {
         val ps = if (Build.VERSION.SDK_INT >= 31) listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
@@ -173,9 +173,9 @@ fun ScaleScreen(onBack: () -> Unit) {
             Text("Capture weight",style=MaterialTheme.typography.titleMedium)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick={dose=weight;prefs.edit().putFloat("captured_dose",weight.toFloat()).apply()},enabled=connected,modifier=Modifier.weight(1f)){Text("Capture dose")}
-                OutlinedButton(onClick={yield=weight;prefs.edit().putFloat("captured_yield",weight.toFloat()).apply()},enabled=connected,modifier=Modifier.weight(1f)){Text("Capture yield")}
+                OutlinedButton(onClick={yieldWeight=weight;prefs.edit().putFloat("captured_yield",weight.toFloat()).apply()},enabled=connected,modifier=Modifier.weight(1f)){Text("Capture yield")}
             }
-            if(dose!=null || yield!=null) Text("Dose: ${dose?.let{"%.1f g".format(it)} ?: "—"}   Yield: ${yield?.let{"%.1f g".format(it)} ?: "—"}")
+            if(dose!=null || yieldWeight!=null) Text("Dose: ${dose?.let{"%.1f g".format(it)} ?: "—"}   Yield:  ${yieldWeight?.let{"%.1f g".format(it)} ?: "—"}")
         }
     }
 }
