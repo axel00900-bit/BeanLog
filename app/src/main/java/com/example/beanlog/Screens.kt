@@ -22,9 +22,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.zIndex
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -33,7 +30,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
@@ -2328,7 +2324,7 @@ fun BeanList(dao: BeanDao, onOpen: (Long) -> Unit, onAdd: () -> Unit, onRoasters
                 }
             }
             items(sortedBeans.filter { it.second > 0 }, key = { it.first.id }) { (b, count, beanLiked) ->
-                BeanHomeCard(b, count, beanLiked, onOpen)
+                BeanHomeCard(b, beanLiked, onOpen)
             }
             items(sortedBeans.filter { it.second == 0 }, key = { it.first.id }) { (b, count, beanLiked) ->
                 BeanHomeCard(b, count, beanLiked, onOpen)
@@ -2806,7 +2802,6 @@ fun DetailScreen(dao: BeanDao, id: Long, autoOpenAddBag: Boolean = false, openBa
 @Composable
 private fun BeanHomeCard(
     bean: Bean,
-    openBagCount: Int,
     beanLiked: Boolean,
     onOpen: (Long) -> Unit,
     modifier: Modifier = Modifier
