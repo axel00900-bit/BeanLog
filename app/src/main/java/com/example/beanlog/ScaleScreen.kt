@@ -8,6 +8,8 @@ import android.bluetooth.le.*
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -44,6 +46,7 @@ fun ScaleScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("beanlog_scale", Context.MODE_PRIVATE) }
     val adapter = remember { (context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
     var connected by remember { mutableStateOf(false) }
     var standardScale by remember { mutableStateOf(false) }
     val dotDecoder = remember { ScaleProtocols.TimemoreDecoder() }
@@ -212,8 +215,20 @@ fun ScaleScreen(onBack: () -> Unit) {
     val scanCb = remember {
         object:ScanCallback() {
             override fun onScanResult(type:Int,result:ScanResult) {
-                val d=result.device
-                found=(found.filterNot { it.address==d.address }+d).takeLast(20)
+                mainHandler.post {
+                    val d=result.device
+                    found=(found.filterNot { it.address==d.address }+d).takeLast(20)
+                    status = "Found ${found.size} nearby Bluetooth device(s)."
+                }
+            }
+            override fun onBatchScanResults(results: MutableList<ScanResult>) {
+                mainHandler.post {
+                    results.forEach { result ->
+                        val d = result.device
+                        found = (found.filterNot { it.address == d.address } + d).takeLast(20)
+                    }
+                    if (found.isNotEmpty()) status = "Found ${found.size} nearby Bluetooth device(s)."
+                }
             }
             override fun onScanFailed(code:Int) {
                 scanning=false
@@ -244,7 +259,16 @@ fun ScaleScreen(onBack: () -> Unit) {
         try {
             // Do not filter by the Dot service UUID: some scale firmware does not
             // advertise that UUID in its scan packet even though it exposes it after connection.
-            scanner.startScan(null,ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(),scanCb)
+            val settingsBuilder = ScanSettings.Builder()
+                .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
+                .setReportDelay(0L)
+            // Prefer legacy 1M advertisements as used by many small BLE peripherals.
+            // This avoids relying on extended advertising support/quirks in phone chipsets.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                settingsBuilder.setLegacy(true).setPhy(ScanSettings.PHY_LE_1M)
+            }
+            scanner.startScan(null,settingsBuilder.build(),scanCb)
         } catch (e: SecurityException) {
             scanning=false
             status="Bluetooth permission was denied. Allow Nearby devices and try again."
@@ -280,6 +304,8 @@ fun ScaleScreen(onBack: () -> Unit) {
             Text("TIMEMORE BLACK MIRROR DOT",style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold)
             Text(if(connected) "Connected" else if(scanning) "Searching…" else "Not connected",style=MaterialTheme.typography.titleMedium)
             Text(status,style=MaterialTheme.typography.bodySmall)
+            Text(if (scanning) "Scanning without device filters…" else "Devices detected in this scan: ${found.size}",
+                style=MaterialTheme.typography.labelSmall, color=MaterialTheme.colorScheme.onSurfaceVariant)
             Card(Modifier.fillMaxWidth()) { Column(Modifier.fillMaxWidth().padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally) {
                 Text("LIVE WEIGHT",style=MaterialTheme.typography.labelMedium)
                 Text("%.1f g".format(weight),style=MaterialTheme.typography.displayLarge,fontWeight=FontWeight.Light)
