@@ -2002,14 +2002,14 @@ private fun SectionSwitchBar(
         ) {
             Surface(
                 onClick = onClick,
-                modifier = Modifier.width(if (isRoasters) 132.dp else 116.dp).height(54.dp),
+                modifier = (if (onAdd != null || onScale != null) Modifier.weight(1f) else Modifier.width(if (isRoasters) 132.dp else 116.dp)).height(54.dp),
                 color = BeanLogNavButtonSurface,
                 contentColor = BeanLogNavButtonText,
                 shape = MaterialTheme.shapes.large,
                 shadowElevation = 2.dp
             ) {
                 Row(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
                 ) {
@@ -2028,7 +2028,7 @@ private fun SectionSwitchBar(
                 }
             }
             if (onScale != null) {
-                Surface(onClick = onScale, modifier = Modifier.width(104.dp).height(54.dp),
+                Surface(onClick = onScale, modifier = Modifier.weight(1f).height(54.dp),
                     color = BeanLogNavButtonSurface, contentColor = BeanLogNavButtonText,
                     shape = MaterialTheme.shapes.large, shadowElevation = 2.dp) {
                     Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically,
@@ -2042,14 +2042,14 @@ private fun SectionSwitchBar(
             if (onAdd != null) {
                 Surface(
                     onClick = onAdd,
-                    modifier = Modifier.width(116.dp).height(54.dp),
+                    modifier = Modifier.weight(1f).height(54.dp),
                     color = BeanLogNavButtonSurface,
                     contentColor = BeanLogNavButtonText,
                     shape = MaterialTheme.shapes.large,
                     shadowElevation = 2.dp
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
