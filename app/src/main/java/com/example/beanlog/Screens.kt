@@ -2327,7 +2327,7 @@ fun BeanList(dao: BeanDao, onOpen: (Long) -> Unit, onAdd: () -> Unit, onRoasters
                 BeanHomeCard(b, beanLiked, onOpen)
             }
             items(sortedBeans.filter { it.second == 0 }, key = { it.first.id }) { (b, count, beanLiked) ->
-                BeanHomeCard(b, beanLiked, onOpen)
+                BeanHomeCard(b, beanLiked, onOpen, inactive = true)
             }
         }
     }
@@ -2804,35 +2804,38 @@ private fun BeanHomeCard(
     bean: Bean,
     beanLiked: Boolean,
     onOpen: (Long) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    inactive: Boolean = false
 ) {
+    val imageSize = if (inactive) 48.dp else 64.dp
     Card(
         onClick = { onOpen(bean.id) },
         modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
-            containerColor = CoffeeCard,
+            containerColor = if (inactive) CoffeeCard.copy(alpha = 0.58f) else CoffeeCard,
             contentColor = CoffeeCardText
         ),
-        border = BorderStroke(1.dp, DarkRoast.copy(alpha = 0.28f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 5.dp)
+        border = BorderStroke(1.dp, DarkRoast.copy(alpha = if (inactive) 0.12f else 0.28f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (inactive) 1.dp else 5.dp)
     ) {
         Row(
-            Modifier.padding(12.dp),
+            Modifier.padding(if (inactive) 8.dp else 12.dp).alpha(if (inactive) 0.78f else 1f),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val imageSize = 64.dp
             if (bean.photoPath != null) BeanPhoto(bean.photoPath, Modifier.size(imageSize * 0.9f, imageSize))
             else CoffeeBagIcon(Modifier.size(imageSize))
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(if (inactive) 8.dp else 12.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(bean.name, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    Text(bean.name, modifier = Modifier.weight(1f),
+                        style = if (inactive) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium)
                     if (beanLiked) {
                         Icon(Icons.Default.CheckCircle, contentDescription = "Liked coffee",
-                            tint = Color(0xFF27834A), modifier = Modifier.size(22.dp))
+                            tint = Color(0xFF27834A), modifier = Modifier.size(if (inactive) 18.dp else 22.dp))
                     }
                 }
-                Text("${bean.roastery} · ${countryFlag(bean.roasteryCountry)}", style = MaterialTheme.typography.bodyMedium)
+                Text("${bean.roastery} · ${countryFlag(bean.roasteryCountry)}",
+                    style = if (inactive) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium)
                 Text(bean.roastLevel, style = MaterialTheme.typography.labelSmall)
             }
         }
