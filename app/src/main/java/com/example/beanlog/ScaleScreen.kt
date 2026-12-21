@@ -7,7 +7,7 @@ import android.bluetooth.le.*
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
-import android.os.ParcelUuid
+import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -44,6 +44,9 @@ fun ScaleScreen(onBack: () -> Unit) {
     var connected by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
     var weight by remember { mutableDoubleStateOf(0.0) }
+    var flowRate by remember { mutableDoubleStateOf(0.0) }
+    var previousSample by remember { mutableStateOf<Pair<Long, Double>?>(null) }
+    val flowReadings = remember { mutableStateListOf<Double>() }
     var seconds by remember { mutableIntStateOf(0) }
     var running by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Connect your Timemore Black Mirror Dot.") }
@@ -107,7 +110,23 @@ fun ScaleScreen(onBack: () -> Unit) {
             private fun decode(v:ByteArray) {
                 if(v.size>=17 && v[0]==0xA5.toByte() && v[1]==0x5A.toByte() && v[3]==0x01.toByte()) {
                     val raw=((v[6].toInt() and 255) shl 24) or ((v[7].toInt() and 255) shl 16) or ((v[8].toInt() and 255) shl 8) or (v[9].toInt() and 255)
-                    weight=raw/10.0
+                    val measuredWeight = raw / 10.0
+                    val sampleTime = SystemClock.elapsedRealtime()
+                    val previous = previousSample
+                    if (previous != null) {
+                        val elapsedMs = sampleTime - previous.first
+                        val weightChange = measuredWeight - previous.second
+                        if (elapsedMs in 100..2500 && weightChange >= 0.0) {
+                            flowReadings.add(weightChange / (elapsedMs / 1000.0))
+                            while (flowReadings.size > 5) flowReadings.removeAt(0)
+                            flowRate = flowReadings.average()
+                        } else {
+                            flowReadings.clear()
+                            flowRate = 0.0
+                        }
+                    }
+                    previousSample = sampleTime to measuredWeight
+                    weight = measuredWeight
                     seconds=((v[12].toInt() and 255) shl 8) or (v[13].toInt() and 255)
                 }
                 if(v.size>=8 && v[3]==0x05.toByte()) battery=v.last().toInt() and 255
@@ -120,10 +139,20 @@ fun ScaleScreen(onBack: () -> Unit) {
         object:ScanCallback() {
             override fun onScanResult(type:Int,result:ScanResult) {
                 val d=result.device
-                if(d.name?.contains("dot",true)==true || result.scanRecord?.serviceUuids?.any { it.uuid==DOT_SERVICE }==true)
-                    found=(found.filterNot { it.address==d.address }+d)
+                found=(found.filterNot { it.address==d.address }+d).takeLast(20)
             }
-            override fun onScanFailed(code:Int) { scanning=false; status="Bluetooth scan failed ($code)." }
+            override fun onScanFailed(code:Int) {
+                scanning=false
+                status=when(code) {
+                    ScanCallback.SCAN_FAILED_ALREADY_STARTED -> "A Bluetooth scan is already running. Wait a moment and try again."
+                    ScanCallback.SCAN_FAILED_APPLICATION_REGISTRATION_FAILED -> "Android could not start the Bluetooth scan. Toggle Bluetooth off and on, then retry."
+                    ScanCallback.SCAN_FAILED_INTERNAL_ERROR -> "Android reported a Bluetooth scanning error. Toggle Bluetooth off and on, then retry."
+                    ScanCallback.SCAN_FAILED_FEATURE_UNSUPPORTED -> "This phone does not support Bluetooth LE scanning."
+                    ScanCallback.SCAN_FAILED_OUT_OF_HARDWARE_RESOURCES -> "Bluetooth is busy. Close other scanning apps and try again."
+                    ScanCallback.SCAN_FAILED_SCANNING_TOO_FREQUENTLY -> "Bluetooth scans are being started too quickly. Wait a few seconds and retry."
+                    else -> "Bluetooth scan failed (error $code). Check Bluetooth and permissions, then retry."
+                }
+            }
         }
     }
     fun scan() {
@@ -131,10 +160,24 @@ fun ScaleScreen(onBack: () -> Unit) {
             val ps=if(Build.VERSION.SDK_INT>=31) arrayOf(Manifest.permission.BLUETOOTH_SCAN,Manifest.permission.BLUETOOTH_CONNECT) else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
             permission.launch(ps); return
         }
-        val scanner=adapter?.bluetoothLeScanner
-        if(scanner==null) { status="Bluetooth is off or unavailable."; return }
-        found=emptyList(); scanning=true; status="Searching for Timemore Dot…"
-        scanner.startScan(listOf(ScanFilter.Builder().setServiceUuid(ParcelUuid(DOT_SERVICE)).build()),ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(),scanCb)
+        if (adapter == null || !adapter.isEnabled) { status="Turn Bluetooth on, then tap Connect again."; return }
+        val scanner=adapter.bluetoothLeScanner
+        if(scanner==null) { status="Bluetooth scanning is unavailable on this phone."; return }
+        runCatching { scanner.stopScan(scanCb) }
+        found=emptyList()
+        scanning=true
+        status="Searching for nearby Bluetooth devices…"
+        try {
+            // Do not filter by the Dot service UUID: some scale firmware does not
+            // advertise that UUID in its scan packet even though it exposes it after connection.
+            scanner.startScan(null,ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(),scanCb)
+        } catch (e: SecurityException) {
+            scanning=false
+            status="Bluetooth permission was denied. Allow Nearby devices and try again."
+        } catch (e: Exception) {
+            scanning=false
+            status="Could not start Bluetooth scanning. Toggle Bluetooth off and retry."
+        }
     }
     DisposableEffect(Unit) {
         val address=prefs.getString("last_address",null)
@@ -143,6 +186,17 @@ fun ScaleScreen(onBack: () -> Unit) {
         onDispose { runCatching { adapter?.bluetoothLeScanner?.stopScan(scanCb) }; gatt?.close() }
     }
     LaunchedEffect(running) { while(running) { delay(1000); if(!connected) seconds++ } }
+    LaunchedEffect(scanning) {
+        if (scanning) {
+            delay(15000)
+            if (scanning) {
+                runCatching { adapter?.bluetoothLeScanner?.stopScan(scanCb) }
+                scanning = false
+                status = if (found.isEmpty()) "No nearby Bluetooth devices found. Keep the scale awake and try again."
+                    else "Select your Timemore scale from the devices below."
+            }
+        }
+    }
     Scaffold(containerColor=androidx.compose.ui.graphics.Color.Transparent,topBar={
         TopAppBar(title={Text("Bluetooth Scale")},navigationIcon={IconButton(onClick=onBack){Icon(Icons.Default.ArrowBack,"Back")}},
             actions={Icon(Icons.Default.Bluetooth,"Bluetooth",tint=if(connected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)})
@@ -155,10 +209,13 @@ fun ScaleScreen(onBack: () -> Unit) {
             Card(Modifier.fillMaxWidth()) { Column(Modifier.fillMaxWidth().padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally) {
                 Text("LIVE WEIGHT",style=MaterialTheme.typography.labelMedium)
                 Text("%.1f g".format(weight),style=MaterialTheme.typography.displayLarge,fontWeight=FontWeight.Light)
+                Spacer(Modifier.height(8.dp))
+                Text("FLOW RATE",style=MaterialTheme.typography.labelMedium)
+                Text("%.1f g/s".format(flowRate),style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Medium)
                 if(battery>=0) Text("Battery $battery%")
             } }
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                Button(onClick={send(0x0D)},enabled=connected,modifier=Modifier.weight(1f)){Text("Tare")}
+                Button(onClick={send(0x0D);flowReadings.clear();flowRate=0.0;previousSample=null},enabled=connected,modifier=Modifier.weight(1f)){Text("Tare")}
                 OutlinedButton(onClick={scan()},modifier=Modifier.weight(1f)){Icon(Icons.Default.BluetoothSearching,null);Text("Connect")}
             }
             found.forEach { d -> OutlinedButton(onClick={adapter?.bluetoothLeScanner?.stopScan(scanCb);scanning=false;connect(d)},modifier=Modifier.fillMaxWidth()) { Text(d.name ?: "Timemore Dot • ${d.address.takeLast(5)}") } }
@@ -167,7 +224,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                 Text("%d:%02d".format(seconds/60,seconds%60),style=MaterialTheme.typography.headlineLarge)
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     Button(onClick={if(connected) send(0x02,byteArrayOf(if(running) 2 else 1));running=!running}){Text(if(running)"Pause" else "Start")}
-                    OutlinedButton(onClick={if(connected) send(0x02,byteArrayOf(3));seconds=0;running=false}){Text("Reset")}
+                    OutlinedButton(onClick={if(connected) send(0x02,byteArrayOf(3));seconds=0;running=false;flowReadings.clear();flowRate=0.0;previousSample=null}){Text("Reset")}
                 }
             } }
             Text("Capture weight",style=MaterialTheme.typography.titleMedium)
