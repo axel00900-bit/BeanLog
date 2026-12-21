@@ -8,6 +8,7 @@ import android.bluetooth.le.*
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.location.LocationManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -231,6 +232,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                 }
             }
             override fun onScanFailed(code:Int) {
+                mainHandler.post {
                 scanning=false
                 status=when(code) {
                     ScanCallback.SCAN_FAILED_ALREADY_STARTED -> "A Bluetooth scan is already running. Wait a moment and try again."
@@ -241,6 +243,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                     ScanCallback.SCAN_FAILED_SCANNING_TOO_FREQUENTLY -> "Bluetooth scans are being started too quickly. Wait a few seconds and retry."
                     else -> "Bluetooth scan failed (error $code). Check Bluetooth and permissions, then retry."
                 }
+                }
             }
         }
     }
@@ -250,6 +253,23 @@ fun ScaleScreen(onBack: () -> Unit) {
             permission.launch(ps); return
         }
         if (adapter == null || !adapter.isEnabled) { status="Turn Bluetooth on, then tap Connect again."; return }
+        // Android 11 and older require Location services to be enabled for BLE scans,
+        // even when the app already has ACCESS_FINE_LOCATION permission.
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.R) {
+            val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            val locationEnabled = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                locationManager.isLocationEnabled
+            } else {
+                runCatching {
+                    locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                        locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+                }.getOrDefault(false)
+            }
+            if (!locationEnabled) {
+                status = "Turn on Location services in Android Settings to scan for Bluetooth devices, then try again."
+                return
+            }
+        }
         val scanner=adapter.bluetoothLeScanner
         if(scanner==null) { status="Bluetooth scanning is unavailable on this phone."; return }
         runCatching { scanner.stopScan(scanCb) }
@@ -263,11 +283,8 @@ fun ScaleScreen(onBack: () -> Unit) {
                 .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
                 .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
                 .setReportDelay(0L)
-            // Prefer legacy 1M advertisements as used by many small BLE peripherals.
-            // This avoids relying on extended advertising support/quirks in phone chipsets.
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                settingsBuilder.setLegacy(true).setPhy(BluetoothDevice.PHY_LE_1M)
-            }
+            // Leave advertising mode unrestricted so both legacy and extended BLE
+            // advertisements can be discovered across different Android versions/devices.
             scanner.startScan(null,settingsBuilder.build(),scanCb)
         } catch (e: SecurityException) {
             scanning=false
