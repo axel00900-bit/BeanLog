@@ -2,6 +2,7 @@ package com.example.beanlog
 
 import android.content.Context
 import android.net.Uri
+import androidx.room.withTransaction
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -201,79 +202,85 @@ object BeanLogBackup {
         )
     }
 
-    suspend fun restore(context: Context, dao: BeanDao, contents: BackupContents, replace: Boolean): RestoreResult {
-        if (replace) {
-            dao.clearShots()
-            dao.clearBags()
-            dao.clearBeans()
-            context.filesDir.listFiles()?.filter {
-                it.name.startsWith("bean_") && it.extension.equals("jpg", true)
-            }?.forEach { it.delete() }
-        }
+    /**
+     * Imports backup records additively. Existing records are never deleted or overwritten.
+     * All database writes happen in one Room transaction; newly copied photos are cleaned up
+     * if the transaction fails.
+     */
+    suspend fun restore(context: Context, dao: BeanDao, contents: BackupContents): RestoreResult {
+        val copiedPhotos = mutableListOf<File>()
+        return try {
+            AppDb.create(context).withTransaction {
+                val currentBeans = dao.allBeans().toMutableList()
+                val beanIds = mutableMapOf<Long, Long>()
+                var beansAdded = 0
+                contents.beans.forEach { source ->
+                    val existing = currentBeans.firstOrNull { beanKey(it) == beanKey(source) }
+                    val restoredPhoto = source.photoPath?.let { contents.photos[it] }?.let { bytes ->
+                        savePhoto(context, bytes)?.also { copiedPhotos += File(it) }
+                    }
+                    if (existing != null) {
+                        beanIds[source.id] = existing.id
+                        if (existing.photoPath.isNullOrBlank() && restoredPhoto != null) {
+                            val updated = existing.copy(photoPath = restoredPhoto)
+                            dao.save(updated)
+                            currentBeans[currentBeans.indexOf(existing)] = updated
+                        } else if (restoredPhoto != null) {
+                            File(restoredPhoto).delete()
+                            copiedPhotos.remove(File(restoredPhoto))
+                        }
+                    } else {
+                        val id = dao.insertBean(source.copy(id = 0, photoPath = restoredPhoto))
+                        beanIds[source.id] = id
+                        currentBeans += source.copy(id = id, photoPath = restoredPhoto)
+                        beansAdded++
+                    }
+                }
 
-        val currentBeans = dao.allBeans().toMutableList()
-        val beanIds = mutableMapOf<Long, Long>()
-        var beansAdded = 0
-        contents.beans.forEach { source ->
-            val existing = if (replace) null else currentBeans.firstOrNull { beanKey(it) == beanKey(source) }
-            val photoEntry = source.photoPath
-            val restoredPhoto = photoEntry?.let { contents.photos[it] }?.let { savePhoto(context, it) }
-            if (existing != null) {
-                beanIds[source.id] = existing.id
-                if (existing.photoPath.isNullOrBlank() && restoredPhoto != null) {
-                    val updated = existing.copy(photoPath = restoredPhoto)
-                    dao.save(updated)
-                    currentBeans[currentBeans.indexOf(existing)] = updated
-                } else if (restoredPhoto != null) File(restoredPhoto).delete()
-            } else {
-                val id = dao.insertBean(source.copy(id = 0, photoPath = restoredPhoto))
-                beanIds[source.id] = id
-                currentBeans += source.copy(id = id, photoPath = restoredPhoto)
-                beansAdded++
-            }
-        }
+                val currentBags = dao.allBags().toMutableList()
+                val bagIds = mutableMapOf<Long, Long>()
+                var bagsAdded = 0
+                contents.bags.forEach { source ->
+                    val targetBeanId = beanIds[source.beanId] ?: return@forEach
+                    val existing = currentBags.firstOrNull {
+                        it.beanId == targetBeanId && bagKey(it) == bagKey(source)
+                    }
+                    if (existing != null) {
+                        bagIds[source.id] = existing.id
+                    } else {
+                        val id = dao.insertBag(source.copy(id = 0, beanId = targetBeanId))
+                        bagIds[source.id] = id
+                        currentBags += source.copy(id = id, beanId = targetBeanId)
+                        bagsAdded++
+                    }
+                }
 
-        val currentBags = dao.allBags().toMutableList()
-        val bagIds = mutableMapOf<Long, Long>()
-        var bagsAdded = 0
-        contents.bags.forEach { source ->
-            val targetBeanId = beanIds[source.beanId] ?: return@forEach
-            val existing = if (replace) null else currentBags.firstOrNull {
-                it.beanId == targetBeanId && bagKey(it) == bagKey(source)
-            }
-            if (existing != null) {
-                bagIds[source.id] = existing.id
-            } else {
-                val id = dao.insertBag(source.copy(id = 0, beanId = targetBeanId))
-                bagIds[source.id] = id
-                currentBags += source.copy(id = id, beanId = targetBeanId)
-                bagsAdded++
-            }
-        }
+                val currentShots = dao.allShots().toMutableList()
+                var shotsAdded = 0
+                contents.shots.forEach { source ->
+                    val targetBagId = bagIds[source.bagId] ?: return@forEach
+                    val exists = currentShots.any {
+                        it.bagId == targetBagId && shotKey(it) == shotKey(source)
+                    }
+                    if (!exists) {
+                        val id = dao.insertShot(source.copy(id = 0, bagId = targetBagId))
+                        currentShots += source.copy(id = id, bagId = targetBagId)
+                        shotsAdded++
+                    }
+                }
 
-        val currentShots = dao.allShots().toMutableList()
-        var shotsAdded = 0
-        contents.shots.forEach { source ->
-            val targetBagId = bagIds[source.bagId] ?: return@forEach
-            val exists = !replace && currentShots.any {
-                it.bagId == targetBagId && shotKey(it) == shotKey(source)
+                // Rebuild this denormalized timestamp from the actual Brew history.
+                val shotsByBag = dao.allShots().groupBy { it.bagId }
+                dao.allBags().forEach { bag ->
+                    val latestBrew = shotsByBag[bag.id]?.maxOfOrNull { it.pulledAtMillis } ?: 0L
+                    if (bag.lastBrewAtMillis != latestBrew) dao.saveBag(bag.copy(lastBrewAtMillis = latestBrew))
+                }
+                RestoreResult(beansAdded, bagsAdded, shotsAdded)
             }
-            if (!exists) {
-                dao.insertShot(source.copy(id = 0, bagId = targetBagId))
-                shotsAdded++
-            }
+        } catch (error: Throwable) {
+            copiedPhotos.forEach { runCatching { it.delete() } }
+            throw error
         }
-
-        // Rebuild this denormalized timestamp from the actual Brew history. This
-        // also repairs older backups that predate lastBrewAtMillis.
-        val shotsByBag = dao.allShots().groupBy { it.bagId }
-        dao.allBags().forEach { bag ->
-            val latestBrew = shotsByBag[bag.id]?.maxOfOrNull { it.pulledAtMillis } ?: 0L
-            if (bag.lastBrewAtMillis != latestBrew) {
-                dao.saveBag(bag.copy(lastBrewAtMillis = latestBrew))
-            }
-        }
-        return RestoreResult(beansAdded, bagsAdded, shotsAdded)
     }
 
     private fun beanKey(b: Bean) = listOf(b.roastery, b.roasteryCountry, b.name, b.origin, b.farm, b.region, b.variety, b.processing)
