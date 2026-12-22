@@ -60,6 +60,8 @@ fun ScaleScreen(onBack: () -> Unit) {
     var hasMeasurement by remember { mutableStateOf(false) }
     var connecting by remember { mutableStateOf(false) }
     var pendingBondDevice by remember { mutableStateOf<BluetoothDevice?>(null) }
+    var reconnectRequested by remember { mutableStateOf(false) }
+    var userRequestedDisconnect by remember { mutableStateOf(false) }
     var standardScale by remember { mutableStateOf(false) }
     val dotDecoder = remember { ScaleProtocols.TimemoreDecoder() }
     var scanning by remember { mutableStateOf(false) }
@@ -150,6 +152,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                         val requested = runCatching { g.requestMtu(247) }.getOrDefault(false)
                         if (!requested) g.discoverServices()
                     } else {
+                        val shouldReconnect = connected && !userRequestedDisconnect && adapter?.isEnabled == true
                         connected = false
                         hasMeasurement = false
                         connecting = false
@@ -161,6 +164,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                         else "Disconnected (GATT $s). Tap Connect to retry."
                         dotDecoder.reset()
                         g.close()
+                        if (shouldReconnect) reconnectRequested = true
                     }
                 }
             }
@@ -269,6 +273,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                     if (statusCode == BluetoothGatt.GATT_SUCCESS) {
                         connected = true
                         connecting = false
+                        reconnectRequested = false
                         status = if (standardScale) "Connected to standard Bluetooth scale. Waiting for first measurement…"
                             else "Connected to $name. Setting grams mode…"
                         if (!standardScale) {
@@ -346,6 +351,7 @@ fun ScaleScreen(onBack: () -> Unit) {
     }
     fun connect(device: BluetoothDevice) {
         if (connecting || connected) return
+        userRequestedDisconnect = false
         name = device.name ?: "Bluetooth scale"
         if (device.bondState == BluetoothDevice.BOND_BONDED) {
             startGattConnection(device)
@@ -368,6 +374,8 @@ fun ScaleScreen(onBack: () -> Unit) {
                     val adapterState = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
                     if (adapterState == BluetoothAdapter.STATE_OFF) {
                         pendingBondDevice = null
+                        userRequestedDisconnect = true
+                        reconnectRequested = false
                         runCatching { gatt?.disconnect(); gatt?.close() }
                         gatt = null; writer = null; connected = false; hasMeasurement = false; connecting = false
                         previousSample = null; flowRate = 0.0
@@ -628,6 +636,18 @@ fun ScaleScreen(onBack: () -> Unit) {
             }
         }
     }
+    LaunchedEffect(reconnectRequested) {
+        if (reconnectRequested) {
+            delay(1800)
+            reconnectRequested = false
+            val address = prefs.getString("last_address", null)
+            if (!userRequestedDisconnect && !connected && !connecting && adapter?.isEnabled == true && address != null) {
+                status = "Scale disconnected. Reconnecting to the last-used device…"
+                runCatching { connect(adapter.getRemoteDevice(address)) }
+                    .onFailure { status = "Automatic reconnect failed. Tap Connect to try again." }
+            }
+        }
+    }
     LaunchedEffect(pendingBondDevice) {
         val waitingForBond = pendingBondDevice
         if (waitingForBond != null) {
@@ -692,6 +712,8 @@ fun ScaleScreen(onBack: () -> Unit) {
             if (connected || connecting) {
                 OutlinedButton(onClick={
                     pendingBondDevice = null
+                    userRequestedDisconnect = true
+                    reconnectRequested = false
                     runCatching { gatt?.disconnect(); gatt?.close() }
                     gatt = null; writer = null; connected = false; connecting = false
                     status = "Disconnected from scale."
@@ -700,6 +722,8 @@ fun ScaleScreen(onBack: () -> Unit) {
             if (prefs.contains("last_address")) {
                 TextButton(onClick={
                     pendingBondDevice = null
+                    userRequestedDisconnect = true
+                    reconnectRequested = false
                     runCatching { gatt?.disconnect(); gatt?.close() }
                     gatt = null; writer = null; connected = false; connecting = false
                     val associationId = prefs.getInt("last_association_id", -1)
