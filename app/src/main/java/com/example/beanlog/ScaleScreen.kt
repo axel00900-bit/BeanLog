@@ -103,10 +103,12 @@ fun ScaleScreen(onBack: () -> Unit) {
         val g = gatt ?: run { status = "Scale is not connected."; return false }
         val ch = writer ?: run { status = "Scale control channel is not ready."; return false }
         val bytes = makeFrame(cmd,payload)
+        val writeType = if ((ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0)
+            BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
         val accepted = if (Build.VERSION.SDK_INT >= 33) {
-            g.writeCharacteristic(ch,bytes,BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) == BluetoothStatusCodes.SUCCESS
+            g.writeCharacteristic(ch,bytes,writeType) == BluetoothStatusCodes.SUCCESS
         } else {
-            ch.value=bytes; ch.writeType=BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE; g.writeCharacteristic(ch)
+            ch.value=bytes; ch.writeType=writeType; g.writeCharacteristic(ch)
         }
         if (!accepted) status = "Android rejected the scale command. Please retry."
         return accepted
@@ -214,6 +216,13 @@ fun ScaleScreen(onBack: () -> Unit) {
                 val notify = service?.getCharacteristic(DOT_NOTIFY)
                 val write = service?.getCharacteristic(DOT_WRITE)
                 if (notify != null && write != null) {
+                    val canWrite = (write.properties and (BluetoothGattCharacteristic.PROPERTY_WRITE or BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE)) != 0
+                    if (!canWrite) {
+                        status = "Timemore control characteristic is not writable."
+                        connecting = false
+                        g.disconnect()
+                        return@post
+                    }
                     standardScale = false
                     writer = write
                     subscribe(g,notify)
@@ -231,6 +240,13 @@ fun ScaleScreen(onBack: () -> Unit) {
                 status = "Connected, but this scale uses an unsupported Bluetooth protocol."
                 connecting = false
                 g.disconnect()
+                }
+            }
+            override fun onCharacteristicWrite(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, statusCode: Int) {
+                mainHandler.post {
+                    if (gatt === g && statusCode != BluetoothGatt.GATT_SUCCESS) {
+                        status = "Scale did not accept the command (GATT $statusCode)."
+                    }
                 }
             }
             override fun onDescriptorWrite(g:BluetoothGatt, descriptor:BluetoothGattDescriptor, statusCode:Int) {
@@ -560,8 +576,9 @@ fun ScaleScreen(onBack: () -> Unit) {
                 Text("LIVE WEIGHT",style=MaterialTheme.typography.labelMedium)
                 Text("%.1f g".format(weight),style=MaterialTheme.typography.displayLarge,fontWeight=FontWeight.Light)
                 Spacer(Modifier.height(8.dp))
-                Text("FLOW RATE",style=MaterialTheme.typography.labelMedium)
+                Text(if (standardScale) "ESTIMATED FLOW RATE" else "FLOW RATE",style=MaterialTheme.typography.labelMedium)
                 Text("%.1f g/s".format(flowRate),style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Medium)
+                if (standardScale) Text("Estimated from measurement updates", style=MaterialTheme.typography.labelSmall, color=MaterialTheme.colorScheme.onSurfaceVariant)
                 if(battery>=0) Text("Battery $battery%")
             } }
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
