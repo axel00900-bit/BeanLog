@@ -127,43 +127,6 @@ fun ScaleScreen(onBack: () -> Unit) {
         gatt?.close()
         gatt = null
 
-        prefs.edit().putString("last_address",device.address).putString("last_name",device.name ?: "Bluetooth scale").apply()
-        name = device.name ?: "Bluetooth scale"
-        status = "Connecting to $name…"
-        if (device.bondState != BluetoothDevice.BOND_BONDED) {
-            pendingBondDevice = device
-            connecting = true
-            status = "Pairing with $name… Accept Android’s pairing prompt."
-            val started = runCatching { device.createBond() }.getOrDefault(false)
-            if (!started && device.bondState != BluetoothDevice.BOND_BONDING) {
-                pendingBondDevice = null
-                connecting = false
-                status = "Android could not start pairing. Put the scale into pairing mode and retry."
-            }
-            return
-        }
-        startGattConnection(device)
-    }
-    DisposableEffect(context) {
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(ctx: Context?, intent: Intent?) {
-                if (intent?.action != BluetoothDevice.ACTION_BOND_STATE_CHANGED) return
-                val bonded = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
-                    else @Suppress("DEPRECATION") intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
-                if (bonded?.address != pendingBondDevice?.address) return
-                when (intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.ERROR)) {
-                    BluetoothDevice.BOND_BONDED -> { pendingBondDevice = null; startGattConnection(bonded) }
-                    BluetoothDevice.BOND_NONE -> { pendingBondDevice = null; connecting = false; status = "Pairing was cancelled or rejected. Try again with the scale awake." }
-                }
-            }
-        }
-        val filter = IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
-        if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        else @Suppress("DEPRECATION") context.registerReceiver(receiver, filter)
-        onDispose { runCatching { context.unregisterReceiver(receiver) } }
-    }
-    fun connectUnusedMarker() {
-        gatt?.close()
         dotDecoder.reset()
         standardScale = false
         gatt = device.connectGatt(context,false,object:BluetoothGattCallback() {
@@ -281,6 +244,41 @@ fun ScaleScreen(onBack: () -> Unit) {
                 handleNotification(c,value)
             }
         },BluetoothDevice.TRANSPORT_LE)
+    }
+    fun connect(device: BluetoothDevice) {
+        if (connecting || connected) return
+        name = device.name ?: "Bluetooth scale"
+        if (device.bondState == BluetoothDevice.BOND_BONDED) {
+            startGattConnection(device)
+        } else {
+            pendingBondDevice = device
+            connecting = true
+            status = "Pairing with scale… Accept Android’s pairing prompt."
+            val started = runCatching { device.createBond() }.getOrDefault(false)
+            if (!started && device.bondState != BluetoothDevice.BOND_BONDING) {
+                pendingBondDevice = null
+                connecting = false
+                status = "Android could not start pairing. Put the scale into pairing mode and retry."
+            }
+        }
+    }
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                if (intent?.action != BluetoothDevice.ACTION_BOND_STATE_CHANGED) return
+                val bonded = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                    else @Suppress("DEPRECATION") intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
+                if (bonded?.address != pendingBondDevice?.address) return
+                when (intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.ERROR)) {
+                    BluetoothDevice.BOND_BONDED -> { pendingBondDevice = null; startGattConnection(bonded) }
+                    BluetoothDevice.BOND_NONE -> { pendingBondDevice = null; connecting = false; status = "Pairing was cancelled or rejected. Try again with the scale awake." }
+                }
+            }
+        }
+        val filter = IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+        if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        else @Suppress("DEPRECATION") context.registerReceiver(receiver, filter)
+        onDispose { runCatching { context.unregisterReceiver(receiver) } }
     }
     val companionManager = remember {
         context.getSystemService(Context.COMPANION_DEVICE_SERVICE) as CompanionDeviceManager
