@@ -5,6 +5,9 @@ import android.annotation.SuppressLint
 import android.bluetooth.*
 import android.bluetooth.BluetoothStatusCodes
 import android.bluetooth.le.*
+import android.companion.AssociationRequest
+import android.companion.BluetoothLeDeviceFilter
+import android.companion.CompanionDeviceManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -13,6 +16,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -71,12 +75,15 @@ fun ScaleScreen(onBack: () -> Unit) {
     var yieldWeight by remember { mutableStateOf<Double?>(null) }
 
     fun permitted(): Boolean {
-        val ps = if (Build.VERSION.SDK_INT >= 31) listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
-            else listOf(Manifest.permission.ACCESS_FINE_LOCATION)
-        return ps.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
+        return when {
+            Build.VERSION.SDK_INT >= 31 ->
+                ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+            Build.VERSION.SDK_INT >= 26 -> true
+            else -> ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        }
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        status = if (it.values.all { ok -> ok }) "Permission granted. Tap Connect to scan." else "Bluetooth permission is required."
+        status = if (it.values.all { ok -> ok }) "Permission granted. Tap Connect again." else "Bluetooth permission is required."
     }
     fun makeFrame(cmd: Int, payload: ByteArray = byteArrayOf()): ByteArray {
         val bytes = byteArrayOf(0xA5.toByte(),0x5A,0x03,cmd.toByte(),(payload.size shr 8).toByte(),payload.size.toByte()) + payload
@@ -216,6 +223,54 @@ fun ScaleScreen(onBack: () -> Unit) {
             }
         },BluetoothDevice.TRANSPORT_LE)
     }
+    val companionManager = remember {
+        context.getSystemService(Context.COMPANION_DEVICE_SERVICE) as CompanionDeviceManager
+    }
+    val devicePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            val selectedDevice: BluetoothDevice? = if (Build.VERSION.SDK_INT >= 33) {
+                result.data?.getParcelableExtra(CompanionDeviceManager.EXTRA_DEVICE, BluetoothDevice::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                result.data?.getParcelableExtra(CompanionDeviceManager.EXTRA_DEVICE)
+            }
+            if (selectedDevice != null) {
+                status = "Android selected ${selectedDevice.name ?: "Bluetooth device"}. Connecting…"
+                connect(selectedDevice)
+            } else {
+                status = "Android returned no Bluetooth device. Tap Connect to try again."
+            }
+        } else {
+            status = "Bluetooth device selection cancelled. Tap Connect when you're ready."
+        }
+    }
+    fun openAndroidDevicePicker() {
+        status = "Opening Android's Bluetooth device picker…"
+        val request = AssociationRequest.Builder()
+            .addDeviceFilter(BluetoothLeDeviceFilter.Builder().build())
+            .setSingleDevice(false)
+            .build()
+        try {
+            companionManager.associate(request, object : CompanionDeviceManager.Callback() {
+                override fun onDeviceFound(chooserLauncher: android.content.IntentSender) {
+                    mainHandler.post {
+                        devicePicker.launch(IntentSenderRequest.Builder(chooserLauncher).build())
+                    }
+                }
+                override fun onFailure(error: CharSequence?) {
+                    mainHandler.post {
+                        status = "Android couldn't open Bluetooth device selection. " + (error?.toString() ?: "Try again.")
+                    }
+                }
+            }, mainHandler)
+        } catch (e: SecurityException) {
+            status = "Android Bluetooth permission is missing. Allow Nearby devices and try again."
+        } catch (e: Exception) {
+            status = "Could not open Android Bluetooth device selection. ${e.message ?: "Try again."}"
+        }
+    }
     val scanCb = remember {
         object:ScanCallback() {
             override fun onScanResult(type:Int,result:ScanResult) {
@@ -255,49 +310,56 @@ fun ScaleScreen(onBack: () -> Unit) {
         }
     }
     fun scan() {
-        if(!permitted()) {
-            val ps=if(Build.VERSION.SDK_INT>=31) arrayOf(Manifest.permission.BLUETOOTH_SCAN,Manifest.permission.BLUETOOTH_CONNECT) else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
-            permission.launch(ps); return
-        }
-        if (adapter == null || !adapter.isEnabled) { status="Turn Bluetooth on, then tap Connect again."; return }
-        // Android 11 and older require Location services to be enabled for BLE scans,
-        // even when the app already has ACCESS_FINE_LOCATION permission.
-        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.R) {
-            val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-            val locationEnabled = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                locationManager.isLocationEnabled
-            } else {
-                runCatching {
-                    locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
-                        locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
-                }.getOrDefault(false)
-            }
-            if (!locationEnabled) {
-                status = "Turn on Location services in Android Settings to scan for Bluetooth devices, then try again."
+        if (Build.VERSION.SDK_INT >= 26) {
+            if (Build.VERSION.SDK_INT >= 31 &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                permission.launch(arrayOf(Manifest.permission.BLUETOOTH_CONNECT))
                 return
             }
+            if (adapter == null || !adapter.isEnabled) {
+                status = "Turn Bluetooth on, then tap Connect again."
+                return
+            }
+            openAndroidDevicePicker()
+            return
         }
-        val scanner=adapter.bluetoothLeScanner
-        if(scanner==null) { status="Bluetooth scanning is unavailable on this phone."; return }
+
+        if (!permitted()) {
+            permission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION))
+            return
+        }
+        if (adapter == null || !adapter.isEnabled) {
+            status = "Turn Bluetooth on, then tap Connect again."
+            return
+        }
+        val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val locationEnabled = runCatching {
+            locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+        }.getOrDefault(false)
+        if (!locationEnabled) {
+            status = "Turn on Location services in Android Settings to scan for Bluetooth devices, then try again."
+            return
+        }
+        val scanner = adapter.bluetoothLeScanner
+        if (scanner == null) {
+            status = "Bluetooth scanning is unavailable on this phone."
+            return
+        }
         runCatching { scanner.stopScan(scanCb) }
-        found=emptyList()
+        found = emptyList()
         scanCallbackCount = 0
         lastScanRssi = 0
-        scanDiagnostic = "Scanner available; Bluetooth enabled; permissions granted. Waiting for scan callbacks."
-        scanning=true
-        status="Searching for nearby Bluetooth devices…"
+        scanning = true
+        status = "Searching for Bluetooth devices…"
         try {
-            // Use Android's simplest unfiltered scan overload. This leaves scan
-            // policy defaults to the platform instead of imposing callback/PHY settings
-            // that can behave differently across Android releases and vendors.
             scanner.startScan(scanCb)
-            status = "Bluetooth scan started. Waiting for nearby BLE advertisements…"
         } catch (e: SecurityException) {
-            scanning=false
-            status="Bluetooth permission was denied. Allow Nearby devices and try again."
+            scanning = false
+            status = "Bluetooth permission was denied. Allow Location and try again."
         } catch (e: Exception) {
-            scanning=false
-            status="Could not start Bluetooth scanning. Toggle Bluetooth off and retry."
+            scanning = false
+            status = "Could not start Bluetooth scanning. Toggle Bluetooth off and retry."
         }
     }
     DisposableEffect(Unit) {
