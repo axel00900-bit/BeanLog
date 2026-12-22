@@ -35,6 +35,7 @@ internal object ScaleProtocols {
         data class Weight(val grams: Double, val flowGramsPerSecond: Double, val seconds: Int, val overloaded: Boolean) : TimemoreEvent()
         data class Battery(val percent: Int) : TimemoreEvent()
         data class TimerState(val state: Int) : TimemoreEvent()
+        data class CommandResult(val command: Int, val succeeded: Boolean) : TimemoreEvent()
     }
 
     /** Handles fragmented and coalesced notifications from the Dot byte stream. */
@@ -65,7 +66,7 @@ internal object ScaleProtocols {
                 val frame = pending.copyOfRange(0, frameLength)
                 pending = pending.copyOfRange(frameLength, pending.size)
                 val opcode = frame[2].toInt() and 255
-                if (opcode != 0x01 && opcode != 0x02) continue
+                if (opcode !in 0x01..0x03) continue
                 val p = frame.copyOfRange(6, 6 + payloadLength)
                 when (frame[3].toInt() and 255) {
                     0x01 -> if (opcode == 0x01 && p.size >= 9) {
@@ -76,8 +77,14 @@ internal object ScaleProtocols {
                         val overloaded = p[8].toInt() != 0
                         events += TimemoreEvent.Weight(rawWeight / 10.0, rawFlow / 10.0, timer, overloaded)
                     }
-                    0x02 -> if (p.isNotEmpty()) events += TimemoreEvent.TimerState(p[0].toInt() and 255)
+                    0x02 -> if (p.isNotEmpty()) {
+                        if (opcode == 0x03) events += TimemoreEvent.CommandResult(0x02, p[0].toInt() == 1)
+                        else events += TimemoreEvent.TimerState(p[0].toInt() and 255)
+                    }
                     0x05 -> if (p.size >= 2) events += TimemoreEvent.Battery((p[1].toInt() and 255).coerceIn(0, 100))
+                    0x06, 0x0D -> if (opcode == 0x03 && p.isNotEmpty()) {
+                        events += TimemoreEvent.CommandResult(frame[3].toInt() and 255, p[0].toInt() == 1)
+                    }
                 }
             }
             return events
