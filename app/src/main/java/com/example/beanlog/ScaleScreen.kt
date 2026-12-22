@@ -123,7 +123,7 @@ fun ScaleScreen(onBack: () -> Unit) {
         flowRate = 0.0
         weight = 0.0
         battery = -1
-        prefs.edit().putString("last_address",device.address).putString("last_name",device.name).apply()
+        prefs.edit().putString("last_address",device.address).putString("last_name",device.name ?: name).apply()
         name = device.name ?: "Bluetooth scale"
         status = "Connecting to $name…"
         gatt?.disconnect()
@@ -142,8 +142,11 @@ fun ScaleScreen(onBack: () -> Unit) {
                         if (!requested) g.discoverServices()
                     } else {
                         connected = false
+                        hasMeasurement = false
                         connecting = false
                         writer = null
+                        previousSample = null
+                        flowRate = 0.0
                         status = if (s == 133 || s == 5 || s == 8)
                             "Bluetooth link failed (GATT $s). Wake the scale and retry pairing."
                         else "Disconnected (GATT $s). Tap Connect to retry."
@@ -336,7 +339,8 @@ fun ScaleScreen(onBack: () -> Unit) {
                     if (adapterState == BluetoothAdapter.STATE_OFF) {
                         pendingBondDevice = null
                         runCatching { gatt?.disconnect(); gatt?.close() }
-                        gatt = null; writer = null; connected = false; connecting = false
+                        gatt = null; writer = null; connected = false; hasMeasurement = false; connecting = false
+                        previousSample = null; flowRate = 0.0
                         status = "Bluetooth was turned off. Turn it back on and reconnect."
                     }
                     return
