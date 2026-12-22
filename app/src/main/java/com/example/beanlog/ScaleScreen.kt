@@ -981,6 +981,12 @@ fun ScaleScreen(onBack: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("DISPLAY", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                     Text("Standard is the default: weight, timer, tare and battery. Turn on extra readouts when you want them.")
+                    TextButton(onClick = {
+                        displayFlow = false; displayTarget = false; displayGraph = false
+                        saveScalePreference("display_flow", false)
+                        saveScalePreference("display_target", false)
+                        saveScalePreference("display_graph", false)
+                    }) { Text("Restore Standard display") }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Show flow rate", Modifier.weight(1f))
                         Switch(displayFlow, { displayFlow = it; saveScalePreference("display_flow", it) })
@@ -1078,11 +1084,17 @@ fun ScaleScreen(onBack: () -> Unit) {
                             val label = entry.substringAfter("|", "Bluetooth scale")
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) { Text(label); Text(address, style = MaterialTheme.typography.labelSmall) }
-                                TextButton(onClick = {
-                                    runCatching { connect(adapter.getRemoteDevice(address)) }
-                                        .onFailure { status = "Could not reconnect to $label." }
-                                    showSettings = false
-                                }) { Text("Connect") }
+                                Row {
+                                    TextButton(onClick = {
+                                        runCatching { connect(adapter.getRemoteDevice(address)) }
+                                            .onFailure { status = "Could not reconnect to $label." }
+                                        showSettings = false
+                                    }) { Text("Connect") }
+                                    TextButton(onClick = {
+                                        savedScales = savedScales.filterNot { it.substringBefore("|") == address }.toSet()
+                                        prefs.edit().putStringSet("saved_scales", savedScales).apply()
+                                    }) { Text("Remove") }
+                                }
                             }
                         }
                     }
@@ -1140,7 +1152,10 @@ fun ScaleScreen(onBack: () -> Unit) {
                     val associationId = prefs.getInt("last_association_id", -1)
                     if (associationId >= 0 && Build.VERSION.SDK_INT >= 33) runCatching { companionManager.disassociate(associationId) }
                     else prefs.getString("last_address", null)?.let { oldAddress -> runCatching { companionManager.disassociate(oldAddress) } }
-                    prefs.edit().remove("last_address").remove("last_name").remove("last_association_id").apply()
+                    val forgottenAddress = prefs.getString("last_address", null)
+                    savedScales = savedScales.filterNot { it.substringBefore("|") == forgottenAddress }.toSet()
+                    prefs.edit().putStringSet("saved_scales", savedScales)
+                        .remove("last_address").remove("last_name").remove("last_association_id").apply()
                     name = "Bluetooth scale"
                     status = "Saved scale forgotten."
                     showSettings = false
