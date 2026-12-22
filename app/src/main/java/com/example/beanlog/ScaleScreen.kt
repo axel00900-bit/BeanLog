@@ -402,7 +402,19 @@ fun ScaleScreen(onBack: () -> Unit) {
                 if (association != null) {
                     connectAssociatedDevice(association)
                 } else {
-                    status = "Android approved the device, but did not return its association details."
+                    @Suppress("DEPRECATION")
+                    val rawDevice = result.data?.getParcelableExtra<android.os.Parcelable>(CompanionDeviceManager.EXTRA_DEVICE)
+                    val selectedDevice = when (rawDevice) {
+                        is BluetoothDevice -> rawDevice
+                        is ScanResult -> rawDevice.device
+                        else -> null
+                    }
+                    if (selectedDevice != null) {
+                        status = "Android selected ${selectedDevice.name ?: "Bluetooth device"}. Connecting…"
+                        connect(selectedDevice)
+                    } else {
+                        status = "Android approved the device but returned no usable Bluetooth details. Waiting briefly for Android's device callback…"
+                    }
                 }
             } else {
                 @Suppress("DEPRECATION")
