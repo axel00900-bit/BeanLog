@@ -1134,8 +1134,10 @@ fun ScaleScreen(onBack: () -> Unit) {
                                 Column(Modifier.weight(1f)) { Text(label); Text(address, style = MaterialTheme.typography.labelSmall) }
                                 Row {
                                     TextButton(onClick = {
-                                        runCatching { connect(adapter.getRemoteDevice(address)) }
-                                            .onFailure { status = "Could not reconnect to $label." }
+                                        runCatching {
+                                            val bluetoothAdapter = adapter ?: error("Bluetooth is unavailable.")
+                                            connect(bluetoothAdapter.getRemoteDevice(address))
+                                        }.onFailure { status = "Could not reconnect to $label: ${it.message ?: "Bluetooth error"}." }
                                         showSettings = false
                                     }) { Text("Connect") }
                                     TextButton(onClick = {
