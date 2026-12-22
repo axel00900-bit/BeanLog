@@ -217,7 +217,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                     standardScale = false
                     writer = write
                     subscribe(g,notify)
-                    return
+                    return@post
                 }
                 val standardService = g.getService(WEIGHT_SERVICE)
                 val measurement = standardService?.getCharacteristic(WEIGHT_MEASUREMENT)
@@ -226,7 +226,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                     writer = null
                     subscribe(g,measurement)
                     status = "Found a standard Bluetooth weight scale. Enabling live readings…"
-                    return
+                    return@post
                 }
                 status = "Connected, but this scale uses an unsupported Bluetooth protocol."
                 connecting = false
@@ -366,8 +366,12 @@ fun ScaleScreen(onBack: () -> Unit) {
                 }
             } else {
                 @Suppress("DEPRECATION")
-                val selectedDevice: BluetoothDevice? =
-                    result.data?.getParcelableExtra(CompanionDeviceManager.EXTRA_DEVICE)
+                val rawDevice = result.data?.getParcelableExtra<android.os.Parcelable>(CompanionDeviceManager.EXTRA_DEVICE)
+                val selectedDevice = when (rawDevice) {
+                    is BluetoothDevice -> rawDevice
+                    is ScanResult -> rawDevice.device
+                    else -> null
+                }
                 if (selectedDevice != null) {
                     status = "Android selected ${selectedDevice.name ?: "Bluetooth device"}. Connecting…"
                     connect(selectedDevice)
