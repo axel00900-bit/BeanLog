@@ -216,7 +216,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                         val requested = runCatching { g.requestMtu(247) }.getOrDefault(false)
                         if (!requested) discoverScaleServices(g)
                     } else {
-                        val shouldReconnect = connected && !userRequestedDisconnect && adapter?.isEnabled == true
+                        val shouldReconnect = connected && !userRequestedDisconnect && autoReconnect && adapter?.isEnabled == true
                         connected = false
                         hasMeasurement = false
                         connecting = false
@@ -307,7 +307,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                 val service = g.getService(DOT_SERVICE)
                 val notify = service?.getCharacteristic(DOT_NOTIFY)
                 val write = service?.getCharacteristic(DOT_WRITE)
-                if (notify != null && write != null) {
+                if (notify != null && write != null && scaleModel != "Standard BLE") {
                     val canWrite = (write.properties and (BluetoothGattCharacteristic.PROPERTY_WRITE or BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE)) != 0
                     if (!canWrite) {
                         status = "Timemore control characteristic is not writable."
@@ -322,7 +322,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                 }
                 val standardService = g.getService(WEIGHT_SERVICE)
                 val measurement = standardService?.getCharacteristic(WEIGHT_MEASUREMENT)
-                if (measurement != null) {
+                if (measurement != null && scaleModel != "Timemore") {
                     standardScale = true
                     writer = null
                     status = "Found a standard Bluetooth weight scale. Enabling live readings…"
@@ -725,7 +725,7 @@ fun ScaleScreen(onBack: () -> Unit) {
     val latestGatt by rememberUpdatedState(gatt)
     DisposableEffect(Unit) {
         val address=prefs.getString("last_address",null)
-        if(address!=null && permitted() && adapter?.isEnabled==true) runCatching { connect(adapter.getRemoteDevice(address)) }
+        if(address!=null && autoReconnect && permitted() && adapter?.isEnabled==true) runCatching { connect(adapter.getRemoteDevice(address)) }
             .onFailure { status="Could not reconnect. Tap Connect to find your scale." }
         onDispose {
             runCatching { adapter?.bluetoothLeScanner?.stopScan(scanCb) }
@@ -733,11 +733,11 @@ fun ScaleScreen(onBack: () -> Unit) {
         }
     }
     LaunchedEffect(running, connected, standardScale) { while(running) { delay(1000); if (!connected || standardScale) seconds++ } }
-    LaunchedEffect(keepScreenAwake) {
+    DisposableEffect(keepScreenAwake) {
         val window = (context as? Activity)?.window
         if (keepScreenAwake) window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        awaitDispose { window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+        onDispose { window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
     LaunchedEffect(autoTimer, weight, running, connected, standardScale) {
         if (autoTimer && hasMeasurement && weight > 0.2 && !running) {
@@ -797,7 +797,7 @@ fun ScaleScreen(onBack: () -> Unit) {
             delay(1200L * nextAttempt)
             reconnectRequested = false
             val address = prefs.getString("last_address", null)
-            if (autoReconnectActive && !userRequestedDisconnect && !connected && !connecting &&
+            if (autoReconnect && autoReconnectActive && !userRequestedDisconnect && !connected && !connecting &&
                 adapter?.isEnabled == true && address != null && nextAttempt <= 3) {
                 autoReconnectAttempts = nextAttempt
                 status = "Scale disconnected. Reconnecting to the last-used device (attempt $nextAttempt of 3)…"
@@ -884,6 +884,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.fillMaxWidth().padding(12.dp)) {
                         Text("FLOW RATE", style = MaterialTheme.typography.labelSmall)
+                        val graphColor = MaterialTheme.colorScheme.primary
                         Canvas(Modifier.fillMaxWidth().height(92.dp)) {
                             if (flowHistory.size > 1) {
                                 val maxValue = (flowHistory.maxOrNull() ?: 1f).coerceAtLeast(1f)
@@ -891,7 +892,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                                 for (i in 0 until flowHistory.lastIndex) {
                                     val y1 = size.height - (flowHistory[i] / maxValue) * size.height
                                     val y2 = size.height - (flowHistory[i + 1] / maxValue) * size.height
-                                    drawLine(MaterialTheme.colorScheme.primary, androidx.compose.ui.geometry.Offset(i * step, y1),
+                                    drawLine(graphColor, androidx.compose.ui.geometry.Offset(i * step, y1),
                                         androidx.compose.ui.geometry.Offset((i + 1) * step, y2), strokeWidth = 3f)
                                 }
                             }
@@ -1094,7 +1095,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = {
                             if (cupNameInput.isNotBlank() && connected && hasMeasurement) {
-                                cupWeightInput = netWeight.toString()
+                                cupWeightInput = weight.toString()
                             }
                         }, enabled = connected && hasMeasurement, modifier = Modifier.weight(1f)) { Text("Capture weight") }
                         Button(onClick = {
