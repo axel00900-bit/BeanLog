@@ -365,6 +365,12 @@ fun ScaleScreen(onBack: () -> Unit) {
             status = "Android returned an invalid Bluetooth address: ${address ?: "missing"}."
             return
         }
+        val oldAddress = prefs.getString("last_address", null)
+        val oldAssociationId = prefs.getInt("last_association_id", -1)
+        if (oldAddress != null && oldAddress != address && oldAssociationId >= 0 && Build.VERSION.SDK_INT >= 33) {
+            runCatching { companionManager.disassociate(oldAssociationId) }
+        }
+        prefs.edit().putInt("last_association_id", info.id).apply()
         if (associationHandoffAddress == address) return
         associationHandoffAddress = address
         runCatching { adapter?.getRemoteDevice(address) }
@@ -622,7 +628,15 @@ fun ScaleScreen(onBack: () -> Unit) {
                     pendingBondDevice = null
                     runCatching { gatt?.disconnect(); gatt?.close() }
                     gatt = null; writer = null; connected = false; connecting = false
-                    prefs.edit().remove("last_address").remove("last_name").apply()
+                    val associationId = prefs.getInt("last_association_id", -1)
+                    if (associationId >= 0 && Build.VERSION.SDK_INT >= 33) {
+                        runCatching { companionManager.disassociate(associationId) }
+                    } else {
+                        prefs.getString("last_address", null)?.let { oldAddress ->
+                            runCatching { companionManager.disassociate(oldAddress) }
+                        }
+                    }
+                    prefs.edit().remove("last_address").remove("last_name").remove("last_association_id").apply()
                     name = "Bluetooth scale"
                     status = "Saved scale forgotten."
                 }) { Text("Forget saved scale") }
