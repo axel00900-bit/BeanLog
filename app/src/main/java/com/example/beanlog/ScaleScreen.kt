@@ -39,7 +39,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
-import java.util.UUID
 
 private val DOT_SERVICE = ScaleProtocols.TIMEMORE_SERVICE
 private val DOT_NOTIFY = ScaleProtocols.TIMEMORE_NOTIFY
@@ -71,7 +70,7 @@ fun ScaleScreen(onBack: () -> Unit) {
     var previousSample by remember { mutableStateOf<Pair<Long, Double>?>(null) }
     var seconds by remember { mutableIntStateOf(0) }
     var running by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("Connect your Timemore Black Mirror Dot.") }
+    var status by remember { mutableStateOf("Connect your Bluetooth scale.") }
     var name by remember { mutableStateOf(prefs.getString("last_name", "Bluetooth scale") ?: "Bluetooth scale") }
     var battery by remember { mutableIntStateOf(-1) }
     var found by remember { mutableStateOf<List<ScanResult>>(emptyList()) }
@@ -300,7 +299,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                                 weight = event.grams
                                 overloaded = event.overloaded
                                 hasMeasurement = true
-                                flowRate = event.flowGramsPerSecond.coerceIn(0.0,99.9)
+                                flowRate = if (event.overloaded) 0.0 else event.flowGramsPerSecond.coerceIn(0.0,99.9)
                                 seconds = event.seconds
                             }
                             is ScaleProtocols.TimemoreEvent.Battery -> battery = event.percent
