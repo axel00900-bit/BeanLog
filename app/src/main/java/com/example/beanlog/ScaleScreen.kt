@@ -213,6 +213,10 @@ fun ScaleScreen(onBack: () -> Unit) {
         connected = false
         hasMeasurement = false
         writer = null
+        pendingScaleWrites.clear()
+        scaleWriteInFlight = false
+        scaleWriteAwaitingCallback = false
+        scaleWriteGeneration++
         previousSample = null
         flowRate = 0.0
         weight = 0.0
@@ -369,9 +373,13 @@ fun ScaleScreen(onBack: () -> Unit) {
             }
             override fun onCharacteristicWrite(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, statusCode: Int) {
                 mainHandler.post {
-                    if (gatt === g && statusCode != BluetoothGatt.GATT_SUCCESS) {
+                    if (gatt !== g || !scaleWriteAwaitingCallback) return@post
+                    if (statusCode != BluetoothGatt.GATT_SUCCESS) {
                         status = "Scale did not accept the command (GATT $statusCode)."
                     }
+                    scaleWriteAwaitingCallback = false
+                    scaleWriteInFlight = false
+                    processScaleWriteQueue()
                 }
             }
             override fun onDescriptorWrite(g:BluetoothGatt, descriptor:BluetoothGattDescriptor, statusCode:Int) {
@@ -802,8 +810,9 @@ fun ScaleScreen(onBack: () -> Unit) {
         else window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose { window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
-    LaunchedEffect(autoTimer, weight, running, connected, standardScale) {
-        if (autoTimer && hasMeasurement && weight > 0.2 && !running) {
+    LaunchedEffect(autoTimer, netWeight, hasMeasurement, running, connected, standardScale, autoTimerSuppressed) {
+        if (netWeight <= 0.2) autoTimerSuppressed = false
+        else if (ScaleBehaviour.shouldAutoStartTimer(autoTimer, hasMeasurement, netWeight, running, autoTimerSuppressed)) {
             if (!connected || standardScale || send(0x02, byteArrayOf(1))) running = true
         }
     }
@@ -811,17 +820,20 @@ fun ScaleScreen(onBack: () -> Unit) {
         val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
         while (progressiveVibration && targetWeight > 0f && connected && netWeight > 0.0 && netWeight < targetWeight) {
             val proximity = (netWeight / targetWeight).toFloat().coerceIn(0f, 0.99f)
-            val duration = (25 + proximity * 150).toLong()
-            val amplitude = (35 + proximity * 220 * vibrationStrength).toInt().coerceIn(1, 255)
-            if (Build.VERSION.SDK_INT >= 26) vibrator?.vibrate(VibrationEffect.createOneShot(duration, amplitude))
-            else vibrator?.vibrate(duration)
-            delay(450)
+            val amplitude = (30 + proximity * 225 * vibrationStrength).toInt().coerceIn(1, 255)
+            if (Build.VERSION.SDK_INT >= 26) {
+                // A repeating, uninterrupted waveform; amplitude is raised as the target approaches.
+                vibrator?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 900), intArrayOf(0, amplitude), 1))
+            } else {
+                vibrator?.vibrate(900)
+            }
+            delay(850)
         }
-        if (!progressiveVibration) vibrator?.cancel()
+        vibrator?.cancel()
     }
-    LaunchedEffect(flowRate, flowAlerts, flowAlertSound, brewType, connected, flowMin, flowMax) {
-        val outsidePreferredRange = brewType == "Pour-over" && flowAlerts &&
-            (flowRate < flowMin || flowRate > flowMax)
+    LaunchedEffect(flowRate, flowAlerts, flowAlertSound, brewType, connected, hasMeasurement, flowMin, flowMax) {
+        val outsidePreferredRange = brewType == "Pour-over" &&
+            ScaleBehaviour.isFlowOutsideRange(flowAlerts, connected, hasMeasurement, flowRate, flowMin, flowMax)
         val now = SystemClock.elapsedRealtime()
         if (outsidePreferredRange && flowAlertSound && connected && now - lastFlowAlertAt > 3000L) {
             ToneGenerator(AudioManager.STREAM_NOTIFICATION, 60).apply {
@@ -962,11 +974,12 @@ fun ScaleScreen(onBack: () -> Unit) {
                         val graphColor = MaterialTheme.colorScheme.primary
                         Canvas(Modifier.fillMaxWidth().height(92.dp)) {
                             if (flowHistory.size > 1) {
-                                val maxValue = (flowHistory.maxOrNull() ?: 1f).coerceAtLeast(1f)
-                                val step = size.width / (flowHistory.size - 1).coerceAtLeast(1)
-                                for (i in 0 until flowHistory.lastIndex) {
-                                    val y1 = size.height - (flowHistory[i] / maxValue) * size.height
-                                    val y2 = size.height - (flowHistory[i + 1] / maxValue) * size.height
+                                val values = flowHistory.map { if (weightUnit == "oz") it / 28.349523125f else it }
+                                val maxValue = (values.maxOrNull() ?: 1f).coerceAtLeast(1f)
+                                val step = size.width / (values.size - 1).coerceAtLeast(1)
+                                for (i in 0 until values.lastIndex) {
+                                    val y1 = size.height - (values[i] / maxValue) * size.height
+                                    val y2 = size.height - (values[i + 1] / maxValue) * size.height
                                     drawLine(graphColor, androidx.compose.ui.geometry.Offset(i * step, y1),
                                         androidx.compose.ui.geometry.Offset((i + 1) * step, y2), strokeWidth = 3f)
                                 }
@@ -983,13 +996,26 @@ fun ScaleScreen(onBack: () -> Unit) {
                     Text("%d:%02d".format(seconds / 60, seconds % 60), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Light)
                     Button(onClick = {
                         val accepted = !connected || standardScale || send(0x02, byteArrayOf(if (running) 2 else 1))
-                        if (accepted) running = !running
+                        if (accepted) {
+                            val starting = !running
+                            running = starting
+                            autoTimerSuppressed = !starting
+                        }
                     }, modifier = Modifier.fillMaxWidth().height(60.dp), enabled = connected || !connecting) {
                         Text(if (running) "STOP TIMER" else "START TIMER", style = MaterialTheme.typography.titleMedium)
                     }
                     TextButton(onClick = {
                         val accepted = !connected || standardScale || send(0x02, byteArrayOf(3))
-                        if (accepted) { seconds = 0; running = false; flowRate = 0.0; previousSample = null }
+                        if (accepted) {
+                            seconds = 0
+                            running = false
+                            autoTimerSuppressed = false
+                            flowRate = 0.0
+                            previousSample = null
+                            flowHistory.clear()
+                            targetAlerted = false
+                            preTargetAlerted = false
+                        }
                     }) { Text("Reset timer") }
                 }
             }
