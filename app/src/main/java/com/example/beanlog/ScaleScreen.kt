@@ -340,7 +340,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                 if (intent?.action != BluetoothDevice.ACTION_BOND_STATE_CHANGED) return
                 val bonded = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
                     else @Suppress("DEPRECATION") intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
-                if (bonded?.address != pendingBondDevice?.address) return
+                if (bonded == null || bonded.address != pendingBondDevice?.address) return
                 when (intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.ERROR)) {
                     BluetoothDevice.BOND_BONDED -> { pendingBondDevice = null; startGattConnection(bonded) }
                     BluetoothDevice.BOND_NONE -> { pendingBondDevice = null; connecting = false; status = "Pairing was cancelled or rejected. Try again with the scale awake." }
