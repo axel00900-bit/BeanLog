@@ -580,6 +580,17 @@ fun ScaleScreen(onBack: () -> Unit) {
             }
         }
     }
+    LaunchedEffect(pendingBondDevice) {
+        val waitingForBond = pendingBondDevice
+        if (waitingForBond != null) {
+            delay(60_000)
+            if (pendingBondDevice?.address == waitingForBond.address) {
+                pendingBondDevice = null
+                connecting = false
+                status = "Bluetooth pairing timed out. Keep the scale awake and try again."
+            }
+        }
+    }
     LaunchedEffect(scanning) {
         if (scanning) {
             delay(15000)
