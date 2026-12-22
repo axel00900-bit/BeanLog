@@ -612,8 +612,15 @@ fun ScaleScreen(onBack: () -> Unit) {
             Text(name.uppercase(),style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold)
             Text(when { connected && hasMeasurement -> "Connected · receiving weight"; connected -> "Connected · waiting for weight"; connecting -> "Connecting…"; scanning -> "Searching…"; else -> "Not connected" },style=MaterialTheme.typography.titleMedium)
             Text(status,style=MaterialTheme.typography.bodySmall)
-            Text(if (scanning) "Scanning all Bluetooth LE advertisements (no device or service filters)…" else "Bluetooth LE devices detected: ${found.size}",
-                style=MaterialTheme.typography.labelSmall, color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                when {
+                    Build.VERSION.SDK_INT >= 26 -> "Device discovery is handled by Android’s system Bluetooth picker."
+                    scanning -> "Scanning all Bluetooth LE advertisements (no device or service filters)…"
+                    else -> "Bluetooth LE devices detected: ${found.size}"
+                },
+                style=MaterialTheme.typography.labelSmall,
+                color=MaterialTheme.colorScheme.onSurfaceVariant
+            )
             if (!scanning && scanDiagnostic != "Not scanned yet") {
                 Text(scanDiagnostic, style=MaterialTheme.typography.labelSmall, color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
