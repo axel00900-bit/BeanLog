@@ -1069,6 +1069,10 @@ fun ScaleScreen(onBack: () -> Unit) {
                 OutlinedButton(onClick = { yieldWeight = netWeight; prefs.edit().putFloat("captured_yield", netWeight.toFloat()).apply() },
                     enabled = connected && hasMeasurement && !overloaded, modifier = Modifier.weight(1f)) { Text("Capture yield") }
             }
+            TextButton(onClick = {
+                dose = defaultDose.toDouble()
+                prefs.edit().putFloat("captured_dose", defaultDose).apply()
+            }) { Text("Use default dose · %.1f g".format(defaultDose)) }
             if (dose != null || yieldWeight != null) {
                 Text("Dose: " + (dose?.let { "%.1f g".format(it) } ?: "—") + "   Yield: " +
                     (yieldWeight?.let { "%.1f g".format(it) } ?: "—"), style = MaterialTheme.typography.bodySmall)
