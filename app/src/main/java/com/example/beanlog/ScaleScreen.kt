@@ -230,18 +230,23 @@ fun ScaleScreen(onBack: () -> Unit) {
     val devicePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
-        if (result.resultCode == android.app.Activity.RESULT_OK) {
-            val selectedDevice: BluetoothDevice? = if (Build.VERSION.SDK_INT >= 33) {
-                result.data?.getParcelableExtra(CompanionDeviceManager.EXTRA_DEVICE, BluetoothDevice::class.java)
+        if (Build.VERSION.SDK_INT >= 33) {
+            // Android 13+ delivers the selected device through onAssociationCreated().
+            // The picker activity result itself does not reliably include EXTRA_DEVICE.
+            status = if (result.resultCode == android.app.Activity.RESULT_OK) {
+                "Android accepted the selection. Waiting for the device handoff…"
             } else {
-                @Suppress("DEPRECATION")
-                result.data?.getParcelableExtra(CompanionDeviceManager.EXTRA_DEVICE)
+                "Bluetooth device selection cancelled. Tap Connect when you're ready."
             }
+        } else if (result.resultCode == android.app.Activity.RESULT_OK) {
+            @Suppress("DEPRECATION")
+            val selectedDevice: BluetoothDevice? =
+                result.data?.getParcelableExtra(CompanionDeviceManager.EXTRA_DEVICE)
             if (selectedDevice != null) {
                 status = "Android selected ${selectedDevice.name ?: "Bluetooth device"}. Connecting…"
                 connect(selectedDevice)
             } else {
-                status = "Android returned no Bluetooth device. Tap Connect to try again."
+                status = "Android's picker closed without returning a device. Please select the scale again."
             }
         } else {
             status = "Bluetooth device selection cancelled. Tap Connect when you're ready."
