@@ -22,8 +22,6 @@ import android.os.SystemClock
 import android.app.Activity
 import android.media.AudioManager
 import android.media.ToneGenerator
-import android.os.VibrationEffect
-import android.os.Vibrator
 import androidx.compose.foundation.Canvas
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
@@ -113,10 +111,8 @@ fun ScaleScreen(onBack: () -> Unit) {
     var lastFlowAlertAt by remember { mutableLongStateOf(0L) }
     var flowMin by remember { mutableFloatStateOf(prefs.getFloat("flow_min", 1f)) }
     var flowMax by remember { mutableFloatStateOf(prefs.getFloat("flow_max", 3f)) }
-    var progressiveVibration by remember { mutableStateOf(prefs.getBoolean("progressive_vibration", false)) }
     var preTargetSound by remember { mutableStateOf(prefs.getBoolean("pre_target_sound", false)) }
     var targetSound by remember { mutableStateOf(prefs.getBoolean("target_sound", true)) }
-    var vibrationStrength by remember { mutableFloatStateOf(prefs.getFloat("vibration_strength", 0.7f)) }
     var autoReconnect by remember { mutableStateOf(prefs.getBoolean("auto_reconnect", true)) }
     var scaleModel by remember { mutableStateOf(prefs.getString("scale_model", "Automatic") ?: "Automatic") }
     var weightUnit by remember { mutableStateOf(prefs.getString("weight_unit", "g") ?: "g") }
@@ -816,23 +812,6 @@ fun ScaleScreen(onBack: () -> Unit) {
             if (!connected || standardScale || send(0x02, byteArrayOf(1))) running = true
         }
     }
-    LaunchedEffect(progressiveVibration, targetWeight, netWeight, connected, vibrationStrength) {
-        val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-        while (progressiveVibration && targetWeight > 0f && connected && netWeight > 0.0 && netWeight < targetWeight) {
-            val proximity = (netWeight / targetWeight).toFloat().coerceIn(0f, 0.99f)
-            val amplitude = (30 + proximity * 225 * vibrationStrength).toInt().coerceIn(1, 255)
-            if (Build.VERSION.SDK_INT >= 26) {
-                // A repeating, uninterrupted waveform; amplitude is raised as the target approaches.
-                vibrator?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 900), intArrayOf(0, amplitude), 1))
-            } else {
-                vibrator?.vibrate(900)
-            }
-            delay(850)
-        }
-        // Cancellation can run during composition teardown; keep it non-fatal on devices
-        // that do not expose vibration hardware or permission for cancellation.
-        runCatching { vibrator?.cancel() }
-    }
     LaunchedEffect(flowRate, flowAlerts, flowAlertSound, brewType, connected, hasMeasurement, flowMin, flowMax) {
         val outsidePreferredRange = brewType == "Pour-over" &&
             ScaleBehaviour.isFlowOutsideRange(flowAlerts, connected, hasMeasurement, flowRate, flowMin, flowMax)
@@ -1160,12 +1139,6 @@ fun ScaleScreen(onBack: () -> Unit) {
                             OutlinedTextField(flowMax.toString(), { it.toFloatOrNull()?.let { v -> flowMax = v.coerceIn(0f, 30f); saveScalePreference("flow_max", flowMax) } },
                                 label = { Text("Max g/s") }, modifier = Modifier.weight(1f), singleLine = true)
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Progressive vibration toward target", Modifier.weight(1f))
-                            Switch(progressiveVibration, { progressiveVibration = it; saveScalePreference("progressive_vibration", it) })
-                        }
-                        Text("Vibration intensity")
-                        Slider(vibrationStrength, { vibrationStrength = it; saveScalePreference("vibration_strength", it) }, valueRange = 0.1f..1f)
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Sound warning 3 g before target", Modifier.weight(1f))
                             Switch(preTargetSound, { preTargetSound = it; saveScalePreference("pre_target_sound", it) })
