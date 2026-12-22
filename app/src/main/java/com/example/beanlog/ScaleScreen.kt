@@ -61,7 +61,7 @@ private val WEIGHT_MEASUREMENT = ScaleProtocols.STANDARD_WEIGHT_MEASUREMENT
 fun ScaleScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("beanlog_scale", Context.MODE_PRIVATE) }
-    val adapter = remember { (context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter }
+    val adapter = remember { context.getSystemService(BluetoothManager::class.java)?.adapter }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     var connected by remember { mutableStateOf(false) }
     var hasMeasurement by remember { mutableStateOf(false) }
@@ -496,8 +496,10 @@ fun ScaleScreen(onBack: () -> Unit) {
         else @Suppress("DEPRECATION") context.registerReceiver(receiver, filter)
         onDispose { runCatching { context.unregisterReceiver(receiver) } }
     }
-    val companionManager = remember {
-        context.getSystemService(Context.COMPANION_DEVICE_SERVICE) as CompanionDeviceManager
+    // Companion Device Manager is optional on emulators and some Android builds.
+    // Never force-cast a missing system service while composing the Scale screen.
+    val companionManager: CompanionDeviceManager? = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.getSystemService(CompanionDeviceManager::class.java) else null
     }
     var associationHandoffAddress by remember { mutableStateOf<String?>(null) }
     fun connectAssociatedDevice(info: AssociationInfo) {
@@ -513,12 +515,12 @@ fun ScaleScreen(onBack: () -> Unit) {
         val oldAssociationId = prefs.getInt("last_association_id", -1)
         if (Build.VERSION.SDK_INT >= 33) {
             if (oldAssociationId >= 0 && oldAssociationId != info.id) {
-                runCatching { companionManager.disassociate(oldAssociationId) }
+                runCatching { companionManager?.disassociate(oldAssociationId) }
             } else if (oldAssociationId < 0 && oldAddress != null && oldAddress != address) {
-                runCatching { companionManager.disassociate(oldAddress) }
+                runCatching { companionManager?.disassociate(oldAddress) }
             }
         } else if (oldAddress != null && oldAddress != address) {
-            runCatching { companionManager.disassociate(oldAddress) }
+            runCatching { companionManager?.disassociate(oldAddress) }
         }
         prefs.edit().putInt("last_association_id", info.id).apply()
         if (associationHandoffAddress == address) return
@@ -582,6 +584,10 @@ fun ScaleScreen(onBack: () -> Unit) {
         }
     }
     fun openAndroidDevicePicker() {
+        val manager = companionManager ?: run {
+            status = "Android's device picker is unavailable. Use Bluetooth scan instead."
+            return
+        }
         associationHandoffAddress = null
         status = "Opening Android Bluetooth device picker…"
         val request = AssociationRequest.Builder()
@@ -612,9 +618,9 @@ fun ScaleScreen(onBack: () -> Unit) {
                 }
             }
             if (Build.VERSION.SDK_INT >= 33) {
-                companionManager.associate(request, java.util.concurrent.Executor { command -> mainHandler.post(command) }, callback)
+                manager.associate(request, java.util.concurrent.Executor { command -> mainHandler.post(command) }, callback)
             } else {
-                companionManager.associate(request, callback, mainHandler)
+                manager.associate(request, callback, mainHandler)
             }
         } catch (e: SecurityException) {
             status = "Android Bluetooth permission is missing. Allow Nearby devices and try again."
@@ -660,6 +666,30 @@ fun ScaleScreen(onBack: () -> Unit) {
             }
         }
     }
+    fun startDirectBleScan() {
+        if (Build.VERSION.SDK_INT >= 31) {
+            val missing = buildList {
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) add(Manifest.permission.BLUETOOTH_SCAN)
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) add(Manifest.permission.BLUETOOTH_CONNECT)
+            }
+            if (missing.isNotEmpty()) { permission.launch(missing.toTypedArray()); return }
+        } else if (!permitted()) {
+            permission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)); return
+        }
+        val bluetoothAdapter = adapter
+        if (bluetoothAdapter == null || !bluetoothAdapter.isEnabled) {
+            status = "Turn Bluetooth on, then tap Connect again."; return
+        }
+        val scanner = bluetoothAdapter.bluetoothLeScanner
+        if (scanner == null) { status = "Bluetooth scanning is unavailable on this device or emulator."; return }
+        runCatching { scanner.stopScan(scanCb) }
+        found = emptyList(); scanCallbackCount = 0; lastScanRssi = 0
+        scanning = true; status = "Searching for Bluetooth devices…"
+        try { scanner.startScan(scanCb) }
+        catch (e: SecurityException) { scanning = false; status = "Bluetooth scan permission was denied. Allow Nearby devices and try again." }
+        catch (e: Exception) { scanning = false; status = "Could not start Bluetooth scanning. " + (e.message ?: "Check Bluetooth and retry.") }
+    }
+
     fun scan() {
         if (Build.VERSION.SDK_INT >= 26) {
             if (Build.VERSION.SDK_INT >= 31 &&
@@ -681,7 +711,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                 status = "Turn on Location services in Android Settings so Android can discover nearby Bluetooth devices."
                 return
             }
-            openAndroidDevicePicker()
+            if (companionManager != null) openAndroidDevicePicker() else startDirectBleScan()
             return
         }
 
@@ -1168,8 +1198,8 @@ fun ScaleScreen(onBack: () -> Unit) {
                     runCatching { gatt?.disconnect(); gatt?.close() }
                     gatt = null; writer = null; connected = false; connecting = false
                     val associationId = prefs.getInt("last_association_id", -1)
-                    if (associationId >= 0 && Build.VERSION.SDK_INT >= 33) runCatching { companionManager.disassociate(associationId) }
-                    else prefs.getString("last_address", null)?.let { oldAddress -> runCatching { companionManager.disassociate(oldAddress) } }
+                    if (associationId >= 0 && Build.VERSION.SDK_INT >= 33) runCatching { companionManager?.disassociate(associationId) }
+                    else prefs.getString("last_address", null)?.let { oldAddress -> runCatching { companionManager?.disassociate(oldAddress) } }
                     val forgottenAddress = prefs.getString("last_address", null)
                     savedScales = savedScales.filterNot { it.substringBefore("|") == forgottenAddress }.toSet()
                     prefs.edit().putStringSet("saved_scales", savedScales)
