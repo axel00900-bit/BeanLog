@@ -277,15 +277,11 @@ fun ScaleScreen(onBack: () -> Unit) {
         scanning=true
         status="Searching for nearby Bluetooth devices…"
         try {
-            // Do not filter by the Dot service UUID: some scale firmware does not
-            // advertise that UUID in its scan packet even though it exposes it after connection.
-            val settingsBuilder = ScanSettings.Builder()
-                .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
-                .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
-                .setReportDelay(0L)
-            // Leave advertising mode unrestricted so both legacy and extended BLE
-            // advertisements can be discovered across different Android versions/devices.
-            scanner.startScan(null,settingsBuilder.build(),scanCb)
+            // Use Android's simplest unfiltered scan overload. This leaves scan
+            // policy defaults to the platform instead of imposing callback/PHY settings
+            // that can behave differently across Android releases and vendors.
+            scanner.startScan(scanCb)
+            status = "Bluetooth scan started. Waiting for nearby BLE advertisements…"
         } catch (e: SecurityException) {
             scanning=false
             status="Bluetooth permission was denied. Allow Nearby devices and try again."
