@@ -12,9 +12,15 @@ internal object ScaleProtocols {
     val STANDARD_WEIGHT_MEASUREMENT = UUID.fromString("00002a9d-0000-1000-8000-00805f9b34fb")
 
     /** Encodes a Timemore app-to-scale write command. CRC bytes are sent high byte first. */
-    fun encodeTimemoreCommand(cmd: Int, payload: ByteArray = byteArrayOf()): ByteArray {
+    fun encodeTimemoreCommand(cmd: Int, payload: ByteArray = byteArrayOf()): ByteArray =
+        encodeTimemoreFrame(0x03, cmd, payload)
+
+    /** Encodes a Timemore app-to-scale read request. */
+    fun encodeTimemoreRead(cmd: Int): ByteArray = encodeTimemoreFrame(0x02, cmd, byteArrayOf())
+
+    private fun encodeTimemoreFrame(opcode: Int, cmd: Int, payload: ByteArray): ByteArray {
         val frame = byteArrayOf(
-            0xA5.toByte(), 0x5A, 0x03, cmd.toByte(),
+            0xA5.toByte(), 0x5A, opcode.toByte(), cmd.toByte(),
             (payload.size shr 8).toByte(), payload.size.toByte()
         ) + payload
         var crc = 0xFFFF
@@ -28,6 +34,7 @@ internal object ScaleProtocols {
     sealed class TimemoreEvent {
         data class Weight(val grams: Double, val flowGramsPerSecond: Double, val seconds: Int, val overloaded: Boolean) : TimemoreEvent()
         data class Battery(val percent: Int) : TimemoreEvent()
+        data class TimerState(val state: Int) : TimemoreEvent()
     }
 
     /** Handles fragmented and coalesced notifications from the Dot byte stream. */
@@ -57,10 +64,11 @@ internal object ScaleProtocols {
                 if (pending.size < frameLength) break
                 val frame = pending.copyOfRange(0, frameLength)
                 pending = pending.copyOfRange(frameLength, pending.size)
-                if (frame[2] != 0x01.toByte()) continue
+                val opcode = frame[2].toInt() and 255
+                if (opcode != 0x01 && opcode != 0x02) continue
                 val p = frame.copyOfRange(6, 6 + payloadLength)
                 when (frame[3].toInt() and 255) {
-                    0x01 -> if (p.size >= 9) {
+                    0x01 -> if (opcode == 0x01 && p.size >= 9) {
                         val rawWeight = ((p[0].toInt() and 255) shl 24) or ((p[1].toInt() and 255) shl 16) or
                             ((p[2].toInt() and 255) shl 8) or (p[3].toInt() and 255)
                         val rawFlow = (((p[4].toInt() and 255) shl 8) or (p[5].toInt() and 255)).toShort().toInt()
@@ -68,7 +76,8 @@ internal object ScaleProtocols {
                         val overloaded = p[8].toInt() != 0
                         events += TimemoreEvent.Weight(rawWeight / 10.0, rawFlow / 10.0, timer, overloaded)
                     }
-                    0x05 -> if (p.size >= 2) events += TimemoreEvent.Battery(p[1].toInt() and 255)
+                    0x02 -> if (p.isNotEmpty()) events += TimemoreEvent.TimerState(p[0].toInt() and 255)
+                    0x05 -> if (p.size >= 2) events += TimemoreEvent.Battery((p[1].toInt() and 255).coerceIn(0, 100))
                 }
             }
             return events
