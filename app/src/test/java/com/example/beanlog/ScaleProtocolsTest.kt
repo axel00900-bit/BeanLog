@@ -7,12 +7,12 @@ import org.junit.Test
 class ScaleProtocolsTest {
     @Test
     fun decodesStandardWeightInKilogramsAsGrams() {
-        assertEquals(1000.0, ScaleProtocols.decodeStandardWeight(byteArrayOf(0, 1, 0)), 0.001)
+        assertEquals(1000.0, ScaleProtocols.decodeStandardWeight(byteArrayOf(0, 1, 0))!!, 0.001)
     }
 
     @Test
     fun decodesStandardWeightInPoundsAsGrams() {
-        assertEquals(453.59237, ScaleProtocols.decodeStandardWeight(byteArrayOf(1, 1, 0)), 0.001)
+        assertEquals(453.59237, ScaleProtocols.decodeStandardWeight(byteArrayOf(1, 1, 0))!!, 0.001)
     }
 
     @Test
