@@ -829,7 +829,9 @@ fun ScaleScreen(onBack: () -> Unit) {
             }
             delay(850)
         }
-        vibrator?.cancel()
+        // Cancellation can run during composition teardown; keep it non-fatal on devices
+        // that do not expose vibration hardware or permission for cancellation.
+        runCatching { vibrator?.cancel() }
     }
     LaunchedEffect(flowRate, flowAlerts, flowAlertSound, brewType, connected, hasMeasurement, flowMin, flowMax) {
         val outsidePreferredRange = brewType == "Pour-over" &&
