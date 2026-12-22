@@ -60,11 +60,10 @@ fun ScaleScreen(onBack: () -> Unit) {
     var weight by remember { mutableDoubleStateOf(0.0) }
     var flowRate by remember { mutableDoubleStateOf(0.0) }
     var previousSample by remember { mutableStateOf<Pair<Long, Double>?>(null) }
-    val flowReadings = remember { mutableStateListOf<Double>() }
     var seconds by remember { mutableIntStateOf(0) }
     var running by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Connect your Timemore Black Mirror Dot.") }
-    var name by remember { mutableStateOf(prefs.getString("last_name", "Timemore Black Mirror Dot") ?: "Timemore Black Mirror Dot") }
+    var name by remember { mutableStateOf(prefs.getString("last_name", "Bluetooth scale") ?: "Bluetooth scale") }
     var battery by remember { mutableIntStateOf(-1) }
     var found by remember { mutableStateOf<List<ScanResult>>(emptyList()) }
     var scanCallbackCount by remember { mutableIntStateOf(0) }
@@ -72,8 +71,8 @@ fun ScaleScreen(onBack: () -> Unit) {
     var scanDiagnostic by remember { mutableStateOf("Not scanned yet") }
     var gatt by remember { mutableStateOf<BluetoothGatt?>(null) }
     var writer by remember { mutableStateOf<BluetoothGattCharacteristic?>(null) }
-    var dose by remember { mutableStateOf<Double?>(null) }
-    var yieldWeight by remember { mutableStateOf<Double?>(null) }
+    var dose by remember { mutableStateOf<Double?>(prefs.getFloat("captured_dose", Float.NaN).takeIf { it.isFinite() }?.toDouble()) }
+    var yieldWeight by remember { mutableStateOf<Double?>(prefs.getFloat("captured_yield", Float.NaN).takeIf { it.isFinite() }?.toDouble()) }
 
     fun permitted(): Boolean {
         return when {
@@ -99,12 +98,16 @@ fun ScaleScreen(onBack: () -> Unit) {
         val g = gatt ?: return
         val ch = writer ?: return
         val bytes = makeFrame(cmd,payload)
-        if (Build.VERSION.SDK_INT >= 33) g.writeCharacteristic(ch,bytes,BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE)
-        else { ch.value=bytes; ch.writeType=BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE; g.writeCharacteristic(ch) }
+        val accepted = if (Build.VERSION.SDK_INT >= 33) {
+            g.writeCharacteristic(ch,bytes,BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) == BluetoothStatusCodes.SUCCESS
+        } else {
+            ch.value=bytes; ch.writeType=BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE; g.writeCharacteristic(ch)
+        }
+        if (!accepted) status = "Android rejected the scale command. Please retry."
     }
     fun connect(device: BluetoothDevice) {
-        prefs.edit().putString("last_address",device.address).putString("last_name",device.name ?: "Timemore Black Mirror Dot").apply()
-        name = device.name ?: "Timemore Black Mirror Dot"
+        prefs.edit().putString("last_address",device.address).putString("last_name",device.name ?: "Bluetooth scale").apply()
+        name = device.name ?: "Bluetooth scale"
         status = "Connecting to $name…"
         if (device.bondState != BluetoothDevice.BOND_BONDED) {
             status = "Pairing with $name… Accept the Bluetooth pairing prompt if Android shows one."
@@ -157,6 +160,11 @@ fun ScaleScreen(onBack: () -> Unit) {
                 }
             }
             override fun onServicesDiscovered(g:BluetoothGatt,s:Int) {
+                if (s != BluetoothGatt.GATT_SUCCESS) {
+                    status = "Service discovery failed (GATT $s)."
+                    g.disconnect()
+                    return
+                }
                 val service = g.getService(DOT_SERVICE)
                 val notify = service?.getCharacteristic(DOT_NOTIFY)
                 val write = service?.getCharacteristic(DOT_WRITE)
@@ -419,7 +427,7 @@ fun ScaleScreen(onBack: () -> Unit) {
             .onFailure { status="Could not reconnect. Tap Connect to find your scale." }
         onDispose { runCatching { adapter?.bluetoothLeScanner?.stopScan(scanCb) }; gatt?.close() }
     }
-    LaunchedEffect(running) { while(running) { delay(1000); if(!connected) seconds++ } }
+    LaunchedEffect(running) { while(running) { delay(1000); seconds++ } }
     LaunchedEffect(scanning) {
         if (scanning) {
             delay(15000)
@@ -455,7 +463,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                 if(battery>=0) Text("Battery $battery%")
             } }
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                Button(onClick={send(0x0D);flowReadings.clear();flowRate=0.0;previousSample=null},enabled=connected && !standardScale,modifier=Modifier.weight(1f)){Text("Tare")}
+                Button(onClick={if (send(0x0D)) { flowRate=0.0; previousSample=null }},enabled=connected && !standardScale,modifier=Modifier.weight(1f)){Text("Tare")}
                 OutlinedButton(onClick={scan()},modifier=Modifier.weight(1f)){Icon(Icons.Default.BluetoothSearching,null);Text("Connect")}
             }
             found.forEach { result ->
@@ -475,8 +483,8 @@ fun ScaleScreen(onBack: () -> Unit) {
                 Text("BREW TIMER",style=MaterialTheme.typography.labelMedium)
                 Text("%d:%02d".format(seconds/60,seconds%60),style=MaterialTheme.typography.headlineLarge)
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    Button(onClick={if(connected) send(0x02,byteArrayOf(if(running) 2 else 1));running=!running}){Text(if(running)"Pause" else "Start")}
-                    OutlinedButton(onClick={if(connected) send(0x02,byteArrayOf(3));seconds=0;running=false;flowReadings.clear();flowRate=0.0;previousSample=null}){Text("Reset")}
+                    Button(onClick={val accepted = !connected || standardScale || send(0x02,byteArrayOf(if(running) 2 else 1)); if (accepted) running=!running}){Text(if(running)"Pause" else "Start")}
+                    OutlinedButton(onClick={val accepted = !connected || standardScale || send(0x02,byteArrayOf(3)); if (accepted) { seconds=0; running=false; flowRate=0.0; previousSample=null }}){Text("Reset")}
                 }
             } }
             Text("Capture weight",style=MaterialTheme.typography.titleMedium)
