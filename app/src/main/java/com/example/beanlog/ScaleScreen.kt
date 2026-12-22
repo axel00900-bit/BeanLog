@@ -60,6 +60,8 @@ fun ScaleScreen(onBack: () -> Unit) {
     var connecting by remember { mutableStateOf(false) }
     var pendingBondDevice by remember { mutableStateOf<BluetoothDevice?>(null) }
     var reconnectRequested by remember { mutableStateOf(false) }
+    var autoReconnectActive by remember { mutableStateOf(false) }
+    var autoReconnectAttempts by remember { mutableIntStateOf(0) }
     var userRequestedDisconnect by remember { mutableStateOf(false) }
     var standardScale by remember { mutableStateOf(false) }
     val dotDecoder = remember { ScaleProtocols.TimemoreDecoder() }
@@ -172,7 +174,17 @@ fun ScaleScreen(onBack: () -> Unit) {
                         else "Disconnected (GATT $s). Tap Connect to retry."
                         dotDecoder.reset()
                         g.close()
-                        if (shouldReconnect) reconnectRequested = true
+                        if (shouldReconnect) {
+                            autoReconnectActive = true
+                            autoReconnectAttempts = 0
+                            reconnectRequested = true
+                        } else if (autoReconnectActive && !userRequestedDisconnect && adapter?.isEnabled == true) {
+                            if (autoReconnectAttempts < 3) reconnectRequested = true
+                            else {
+                                autoReconnectActive = false
+                                status = "Automatic reconnect failed after three attempts. Tap Connect to retry."
+                            }
+                        }
                     }
                 }
             }
@@ -282,6 +294,8 @@ fun ScaleScreen(onBack: () -> Unit) {
                         connected = true
                         connecting = false
                         reconnectRequested = false
+                        autoReconnectActive = false
+                        autoReconnectAttempts = 0
                         status = if (standardScale) "Connected to standard Bluetooth scale. Waiting for first measurement…"
                             else "Connected to $name. Setting grams mode…"
                         if (!standardScale) {
@@ -364,8 +378,12 @@ fun ScaleScreen(onBack: () -> Unit) {
             if (status.startsWith("Connecting to")) status = "Android could not create the Bluetooth connection. Try again."
         }
     }
-    fun connect(device: BluetoothDevice) {
+    fun connect(device: BluetoothDevice, automatic: Boolean = false) {
         if (connecting || connected) return
+        if (!automatic) {
+            autoReconnectActive = false
+            autoReconnectAttempts = 0
+        }
         userRequestedDisconnect = false
         name = device.name ?: "Bluetooth scale"
         if (device.bondState == BluetoothDevice.BOND_BONDED) {
@@ -390,6 +408,8 @@ fun ScaleScreen(onBack: () -> Unit) {
                     if (adapterState == BluetoothAdapter.STATE_OFF) {
                         pendingBondDevice = null
                         userRequestedDisconnect = true
+                        autoReconnectActive = false
+                        autoReconnectAttempts = 0
                         reconnectRequested = false
                         runCatching { gatt?.disconnect(); gatt?.close() }
                         gatt = null; writer = null; connected = false; hasMeasurement = false; connecting = false
@@ -653,13 +673,19 @@ fun ScaleScreen(onBack: () -> Unit) {
     }
     LaunchedEffect(reconnectRequested) {
         if (reconnectRequested) {
-            delay(1800)
+            val nextAttempt = autoReconnectAttempts + 1
+            delay(1200L * nextAttempt)
             reconnectRequested = false
             val address = prefs.getString("last_address", null)
-            if (!userRequestedDisconnect && !connected && !connecting && adapter?.isEnabled == true && address != null) {
-                status = "Scale disconnected. Reconnecting to the last-used device…"
-                runCatching { connect(adapter.getRemoteDevice(address)) }
-                    .onFailure { status = "Automatic reconnect failed. Tap Connect to try again." }
+            if (autoReconnectActive && !userRequestedDisconnect && !connected && !connecting &&
+                adapter?.isEnabled == true && address != null && nextAttempt <= 3) {
+                autoReconnectAttempts = nextAttempt
+                status = "Scale disconnected. Reconnecting to the last-used device (attempt $nextAttempt of 3)…"
+                runCatching { connect(adapter.getRemoteDevice(address), automatic = true) }
+                    .onFailure {
+                        if (autoReconnectAttempts < 3) reconnectRequested = true
+                        else { autoReconnectActive = false; status = "Automatic reconnect failed. Tap Connect to retry." }
+                    }
             }
         }
     }
@@ -728,6 +754,8 @@ fun ScaleScreen(onBack: () -> Unit) {
                 OutlinedButton(onClick={
                     pendingBondDevice = null
                     userRequestedDisconnect = true
+                    autoReconnectActive = false
+                    autoReconnectAttempts = 0
                     reconnectRequested = false
                     runCatching { gatt?.disconnect(); gatt?.close() }
                     gatt = null; writer = null; connected = false; connecting = false
@@ -738,6 +766,8 @@ fun ScaleScreen(onBack: () -> Unit) {
                 TextButton(onClick={
                     pendingBondDevice = null
                     userRequestedDisconnect = true
+                    autoReconnectActive = false
+                    autoReconnectAttempts = 0
                     reconnectRequested = false
                     runCatching { gatt?.disconnect(); gatt?.close() }
                     gatt = null; writer = null; connected = false; connecting = false
