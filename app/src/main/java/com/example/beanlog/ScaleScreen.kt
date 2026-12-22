@@ -64,6 +64,7 @@ fun ScaleScreen(onBack: () -> Unit) {
     val dotDecoder = remember { ScaleProtocols.TimemoreDecoder() }
     var scanning by remember { mutableStateOf(false) }
     var weight by remember { mutableDoubleStateOf(0.0) }
+    var overloaded by remember { mutableStateOf(false) }
     var flowRate by remember { mutableDoubleStateOf(0.0) }
     var previousSample by remember { mutableStateOf<Pair<Long, Double>?>(null) }
     var seconds by remember { mutableIntStateOf(0) }
@@ -91,15 +92,8 @@ fun ScaleScreen(onBack: () -> Unit) {
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         status = if (it.values.all { ok -> ok }) "Permission granted. Tap Connect again." else "Bluetooth permission is required."
     }
-    fun makeFrame(cmd: Int, payload: ByteArray = byteArrayOf()): ByteArray {
-        val bytes = byteArrayOf(0xA5.toByte(),0x5A,0x03,cmd.toByte(),(payload.size shr 8).toByte(),payload.size.toByte()) + payload
-        var crc = 0xFFFF
-        bytes.forEach { b ->
-            crc = crc xor (b.toInt() and 255)
-            repeat(8) { crc = if ((crc and 1) != 0) (crc ushr 1) xor 0xA001 else crc ushr 1 }
-        }
-        return bytes + byteArrayOf(crc.toByte(),(crc shr 8).toByte())
-    }
+    fun makeFrame(cmd: Int, payload: ByteArray = byteArrayOf()): ByteArray =
+        ScaleProtocols.encodeTimemoreCommand(cmd, payload)
     fun send(cmd: Int, payload: ByteArray = byteArrayOf()): Boolean {
         val g = gatt ?: run { status = "Scale is not connected."; return false }
         val ch = writer ?: run { status = "Scale control channel is not ready."; return false }
@@ -122,6 +116,7 @@ fun ScaleScreen(onBack: () -> Unit) {
         previousSample = null
         flowRate = 0.0
         weight = 0.0
+        overloaded = false
         battery = -1
         prefs.edit().putString("last_address",device.address).putString("last_name",device.name ?: name).apply()
         name = device.name ?: "Bluetooth scale"
@@ -261,7 +256,10 @@ fun ScaleScreen(onBack: () -> Unit) {
                         connected = true
                         connecting = false
                         status = if (standardScale) "Connected to standard Bluetooth scale. Waiting for first measurement…"
-                            else "Connected to $name. Waiting for weight…"
+                            else "Connected to $name. Setting grams mode…"
+                        if (!standardScale && !send(0x06, byteArrayOf(0))) {
+                            status = "Connected, but BeanLog could not set the scale to grams."
+                        }
                     } else {
                         connected = false
                         connecting = false
@@ -276,6 +274,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                         when (event) {
                             is ScaleProtocols.TimemoreEvent.Weight -> {
                                 weight = event.grams
+                                overloaded = event.overloaded
                                 hasMeasurement = true
                                 flowRate = event.flowGramsPerSecond.coerceIn(0.0,99.9)
                                 seconds = event.seconds
@@ -296,6 +295,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                         }
                         previousSample = now to measured
                         weight = measured
+                        overloaded = false
                         hasMeasurement = true
                     }
                 }
@@ -642,7 +642,11 @@ fun ScaleScreen(onBack: () -> Unit) {
             }
             Card(Modifier.fillMaxWidth()) { Column(Modifier.fillMaxWidth().padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally) {
                 Text("LIVE WEIGHT",style=MaterialTheme.typography.labelMedium)
-                Text("%.1f g".format(weight),style=MaterialTheme.typography.displayLarge,fontWeight=FontWeight.Light)
+                if (overloaded) {
+                    Text("OVERLOAD", style=MaterialTheme.typography.headlineLarge, color=MaterialTheme.colorScheme.error)
+                } else {
+                    Text("%.1f g".format(weight),style=MaterialTheme.typography.displayLarge,fontWeight=FontWeight.Light)
+                }
                 Spacer(Modifier.height(8.dp))
                 Text(if (standardScale) "ESTIMATED FLOW RATE" else "FLOW RATE",style=MaterialTheme.typography.labelMedium)
                 Text("%.1f g/s".format(flowRate),style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Medium)
@@ -702,8 +706,8 @@ fun ScaleScreen(onBack: () -> Unit) {
             } }
             Text("Capture weight",style=MaterialTheme.typography.titleMedium)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick={dose=weight;prefs.edit().putFloat("captured_dose",weight.toFloat()).apply()},enabled=connected && hasMeasurement,modifier=Modifier.weight(1f)){Text("Capture dose")}
-                OutlinedButton(onClick={yieldWeight=weight;prefs.edit().putFloat("captured_yield",weight.toFloat()).apply()},enabled=connected && hasMeasurement,modifier=Modifier.weight(1f)){Text("Capture yield")}
+                OutlinedButton(onClick={dose=weight;prefs.edit().putFloat("captured_dose",weight.toFloat()).apply()},enabled=connected && hasMeasurement && !overloaded,modifier=Modifier.weight(1f)){Text("Capture dose")}
+                OutlinedButton(onClick={yieldWeight=weight;prefs.edit().putFloat("captured_yield",weight.toFloat()).apply()},enabled=connected && hasMeasurement && !overloaded,modifier=Modifier.weight(1f)){Text("Capture yield")}
             }
             if(dose!=null || yieldWeight!=null) Text("Dose: ${dose?.let{"%.1f g".format(it)} ?: "—"}   Yield:  ${yieldWeight?.let{"%.1f g".format(it)} ?: "—"}")
         }
