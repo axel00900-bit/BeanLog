@@ -19,6 +19,14 @@ import android.location.LocationManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.app.Activity
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.os.VibrationEffect
+import android.os.Vibrator
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -84,6 +92,47 @@ fun ScaleScreen(onBack: () -> Unit) {
     var writer by remember { mutableStateOf<BluetoothGattCharacteristic?>(null) }
     var dose by remember { mutableStateOf<Double?>(prefs.getFloat("captured_dose", Float.NaN).takeIf { it.isFinite() }?.toDouble()) }
     var yieldWeight by remember { mutableStateOf<Double?>(prefs.getFloat("captured_yield", Float.NaN).takeIf { it.isFinite() }?.toDouble()) }
+    // Scale preferences are persisted independently from BeanLog brew records.
+    var displayFlow by remember { mutableStateOf(prefs.getBoolean("display_flow", false)) }
+    var displayTarget by remember { mutableStateOf(prefs.getBoolean("display_target", false)) }
+    var displayGraph by remember { mutableStateOf(prefs.getBoolean("display_graph", false)) }
+    var keepScreenAwake by remember { mutableStateOf(prefs.getBoolean("keep_screen_awake", false)) }
+    var brewType by remember { mutableStateOf(prefs.getString("brew_type", "Pour-over") ?: "Pour-over") }
+    var targetWeight by remember { mutableFloatStateOf(prefs.getFloat("target_weight", 0f)) }
+    var defaultDose by remember { mutableFloatStateOf(prefs.getFloat("default_dose", 18f)) }
+    var autoTimer by remember { mutableStateOf(prefs.getBoolean("auto_timer", false)) }
+    var flowAlerts by remember { mutableStateOf(prefs.getBoolean("flow_alerts", false)) }
+    var flowMin by remember { mutableFloatStateOf(prefs.getFloat("flow_min", 1f)) }
+    var flowMax by remember { mutableFloatStateOf(prefs.getFloat("flow_max", 3f)) }
+    var progressiveVibration by remember { mutableStateOf(prefs.getBoolean("progressive_vibration", false)) }
+    var preTargetSound by remember { mutableStateOf(prefs.getBoolean("pre_target_sound", false)) }
+    var targetSound by remember { mutableStateOf(prefs.getBoolean("target_sound", true)) }
+    var vibrationStrength by remember { mutableFloatStateOf(prefs.getFloat("vibration_strength", 0.7f)) }
+    var autoReconnect by remember { mutableStateOf(prefs.getBoolean("auto_reconnect", true)) }
+    var scaleModel by remember { mutableStateOf(prefs.getString("scale_model", "Automatic") ?: "Automatic") }
+    var weightUnit by remember { mutableStateOf(prefs.getString("weight_unit", "g") ?: "g") }
+    var cupNameInput by remember { mutableStateOf("") }
+    var cupWeightInput by remember { mutableStateOf("") }
+    var cupProfiles by remember { mutableStateOf(prefs.getStringSet("cup_profiles", emptySet())?.toSet() ?: emptySet()) }
+    var selectedCup by remember { mutableStateOf(prefs.getString("selected_cup", "") ?: "") }
+    var savedScales by remember { mutableStateOf(prefs.getStringSet("saved_scales", emptySet())?.toSet() ?: emptySet()) }
+    val flowHistory = remember { mutableStateListOf<Float>() }
+    var targetAlerted by remember { mutableStateOf(false) }
+    var preTargetAlerted by remember { mutableStateOf(false) }
+    val selectedCupGrams = cupProfiles.firstOrNull { it.substringBefore("|") == selectedCup }
+        ?.substringAfter("|")?.toDoubleOrNull() ?: 0.0
+    val netWeight = (weight - selectedCupGrams).coerceAtLeast(0.0)
+    val displayWeight = if (weightUnit == "oz") netWeight / 28.349523125 else netWeight
+    val displayTargetWeight = if (weightUnit == "oz") targetWeight / 28.349523125f else targetWeight
+    fun saveScalePreference(key: String, value: Any) {
+        val edit = prefs.edit()
+        when (value) {
+            is Boolean -> edit.putBoolean(key, value)
+            is Float -> edit.putFloat(key, value)
+            is String -> edit.putString(key, value)
+        }
+        edit.apply()
+    }
 
     fun permitted(): Boolean {
         return when {
@@ -136,7 +185,11 @@ fun ScaleScreen(onBack: () -> Unit) {
         weight = 0.0
         overloaded = false
         battery = -1
-        prefs.edit().putString("last_address",device.address).putString("last_name",device.name ?: name).apply()
+        val savedName = device.name ?: name
+        val scaleEntry = device.address + "|" + savedName
+        savedScales = savedScales + scaleEntry
+        prefs.edit().putString("last_address",device.address).putString("last_name",savedName)
+            .putStringSet("saved_scales", savedScales).apply()
         name = device.name ?: "Bluetooth scale"
         status = "Connecting to $name…"
         gatt?.disconnect()
@@ -324,6 +377,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                                 overloaded = event.overloaded
                                 hasMeasurement = true
                                 flowRate = if (event.overloaded) 0.0 else event.flowGramsPerSecond.coerceIn(0.0,99.9)
+                                flowHistory.add(flowRate.toFloat()); if (flowHistory.size > 90) flowHistory.removeAt(0)
                                 seconds = event.seconds
                             }
                             is ScaleProtocols.TimemoreEvent.Battery -> battery = event.percent
@@ -350,6 +404,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                             val change = measured - previous.second
                             flowRate = if (elapsed in 100..2500 && change >= 0.0)
                                 (change / (elapsed / 1000.0)).coerceIn(0.0,99.9) else 0.0
+                            flowHistory.add(flowRate.toFloat()); if (flowHistory.size > 90) flowHistory.removeAt(0)
                         }
                         previousSample = now to measured
                         weight = measured
@@ -678,6 +733,49 @@ fun ScaleScreen(onBack: () -> Unit) {
         }
     }
     LaunchedEffect(running, connected, standardScale) { while(running) { delay(1000); if (!connected || standardScale) seconds++ } }
+    LaunchedEffect(keepScreenAwake) {
+        val window = (context as? Activity)?.window
+        if (keepScreenAwake) window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        awaitDispose { window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    }
+    LaunchedEffect(autoTimer, weight, running, connected, standardScale) {
+        if (autoTimer && hasMeasurement && weight > 0.2 && !running) {
+            if (!connected || standardScale || send(0x02, byteArrayOf(1))) running = true
+        }
+    }
+    LaunchedEffect(progressiveVibration, targetWeight, netWeight, connected) {
+        val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        while (progressiveVibration && targetWeight > 0f && connected && netWeight > 0.0 && netWeight < targetWeight) {
+            val proximity = (netWeight / targetWeight).toFloat().coerceIn(0f, 0.99f)
+            val duration = (25 + proximity * 150).toLong()
+            val amplitude = (35 + proximity * 220 * vibrationStrength).toInt().coerceIn(1, 255)
+            if (Build.VERSION.SDK_INT >= 26) vibrator?.vibrate(VibrationEffect.createOneShot(duration, amplitude))
+            else @Suppress("DEPRECATION") vibrator?.vibrate(duration)
+            delay(450)
+        }
+        if (!progressiveVibration) vibrator?.cancel()
+    }
+    LaunchedEffect(netWeight, targetWeight, preTargetSound, targetSound) {
+        if (targetWeight > 0f) {
+            if (preTargetSound && !preTargetAlerted && netWeight >= targetWeight - 3.0 && netWeight < targetWeight) {
+                ToneGenerator(AudioManager.STREAM_NOTIFICATION, 65).apply {
+                    startTone(ToneGenerator.TONE_PROP_BEEP, 100)
+                    release()
+                }
+                preTargetAlerted = true
+            }
+            if (netWeight >= targetWeight && !targetAlerted) {
+                if (targetSound) ToneGenerator(AudioManager.STREAM_NOTIFICATION, 85).apply {
+                    startTone(ToneGenerator.TONE_PROP_ACK, 250)
+                    release()
+                }
+                targetAlerted = true
+            }
+            if (netWeight < targetWeight - 3.0) preTargetAlerted = false
+            if (netWeight < targetWeight - 0.5) targetAlerted = false
+        }
+    }
     LaunchedEffect(gatt, connecting) {
         val activeGatt = gatt
         if (activeGatt != null && connecting) {
@@ -753,18 +851,55 @@ fun ScaleScreen(onBack: () -> Unit) {
                 Column(Modifier.fillMaxWidth().padding(vertical = 30.dp, horizontal = 20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("LIVE WEIGHT", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(if (overloaded) "OVERLOAD" else "%.1f".format(weight),
+                    Text(if (overloaded) "OVERLOAD" else "%.1f".format(displayWeight),
                         style = MaterialTheme.typography.displayLarge, fontWeight = FontWeight.Light,
                         color = if (overloaded) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
-                    if (!overloaded) Text("g", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (!overloaded) Text(weightUnit, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(8.dp))
-                    Text("%.1f g/s".format(flowRate), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Medium)
-                    Text(if (standardScale) "ESTIMATED FLOW RATE" else "FLOW RATE",
-                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (standardScale) Text("Estimated from measurement updates", style = MaterialTheme.typography.labelSmall)
+                    if (displayFlow) {
+                        Text("%.1f %s/s".format(if (weightUnit == "oz") flowRate / 28.349523125 else flowRate, weightUnit),
+                            style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Medium)
+                        Text(if (standardScale) "ESTIMATED FLOW RATE" else "FLOW RATE",
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (standardScale) Text("Estimated from measurement updates", style = MaterialTheme.typography.labelSmall)
+                        if (flowAlerts && brewType == "Pour-over" && (flowRate < flowMin || flowRate > flowMax)) {
+                            Text("Outside preferred flow range", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
                 }
             }
             if (battery >= 0) Text("Battery " + battery + "%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (displayTarget && targetWeight > 0f) {
+                val progress = (netWeight / targetWeight).toFloat().coerceIn(0f, 1f)
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("TARGET", style = MaterialTheme.typography.labelSmall)
+                        Text("%.1f / %.1f %s".format(displayWeight, displayTargetWeight, weightUnit), style = MaterialTheme.typography.labelSmall)
+                    }
+                    LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(9.dp),
+                        color = MaterialTheme.colorScheme.primary)
+                }
+            }
+            if (displayGraph) {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                        Text("FLOW RATE", style = MaterialTheme.typography.labelSmall)
+                        Canvas(Modifier.fillMaxWidth().height(92.dp)) {
+                            if (flowHistory.size > 1) {
+                                val maxValue = (flowHistory.maxOrNull() ?: 1f).coerceAtLeast(1f)
+                                val step = size.width / (flowHistory.size - 1).coerceAtLeast(1)
+                                for (i in 0 until flowHistory.lastIndex) {
+                                    val y1 = size.height - (flowHistory[i] / maxValue) * size.height
+                                    val y2 = size.height - (flowHistory[i + 1] / maxValue) * size.height
+                                    drawLine(MaterialTheme.colorScheme.primary, androidx.compose.ui.geometry.Offset(i * step, y1),
+                                        androidx.compose.ui.geometry.Offset((i + 1) * step, y2), strokeWidth = 3f)
+                                }
+                            }
+                        }
+                        Text("Live flow · g/s", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -826,9 +961,9 @@ fun ScaleScreen(onBack: () -> Unit) {
             }
             Text("Captured brew weights", style = MaterialTheme.typography.titleSmall)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { dose = weight; prefs.edit().putFloat("captured_dose", weight.toFloat()).apply() },
+                OutlinedButton(onClick = { dose = netWeight; prefs.edit().putFloat("captured_dose", netWeight.toFloat()).apply() },
                     enabled = connected && hasMeasurement && !overloaded, modifier = Modifier.weight(1f)) { Text("Capture dose") }
-                OutlinedButton(onClick = { yieldWeight = weight; prefs.edit().putFloat("captured_yield", weight.toFloat()).apply() },
+                OutlinedButton(onClick = { yieldWeight = netWeight; prefs.edit().putFloat("captured_yield", netWeight.toFloat()).apply() },
                     enabled = connected && hasMeasurement && !overloaded, modifier = Modifier.weight(1f)) { Text("Capture yield") }
             }
             if (dose != null || yieldWeight != null) {
@@ -838,12 +973,160 @@ fun ScaleScreen(onBack: () -> Unit) {
         }
     }
     if (showSettings) {
-        AlertDialog(onDismissRequest = { showSettings = false }, title = { Text("Scale settings") },
-            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Scale: " + name)
-                Text(if (connected) "Connected" else if (connecting) "Connecting…" else "Not connected")
-                if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall)
-            } },
+        AlertDialog(
+            onDismissRequest = { showSettings = false },
+            title = { Text("Scale settings") },
+            text = {
+                Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("DISPLAY", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Text("Standard is the default: weight, timer, tare and battery. Turn on extra readouts when you want them.")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Show flow rate", Modifier.weight(1f))
+                        Switch(displayFlow, { displayFlow = it; saveScalePreference("display_flow", it) })
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Show target progress", Modifier.weight(1f))
+                        Switch(displayTarget, { displayTarget = it; saveScalePreference("display_target", it) })
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Show flow-rate graph", Modifier.weight(1f))
+                        Switch(displayGraph, { displayGraph = it; saveScalePreference("display_graph", it) })
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Keep screen awake while connected", Modifier.weight(1f))
+                        Switch(keepScreenAwake, { keepScreenAwake = it; saveScalePreference("keep_screen_awake", it) })
+                    }
+                    HorizontalDivider()
+                    Text("BREW PREFERENCES", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Text("Brew type")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(brewType == "Pour-over", { brewType = "Pour-over"; saveScalePreference("brew_type", brewType) })
+                        Text("Pour-over")
+                        Spacer(Modifier.width(12.dp))
+                        RadioButton(brewType == "Espresso", { brewType = "Espresso"; saveScalePreference("brew_type", brewType) })
+                        Text("Espresso")
+                    }
+                    OutlinedTextField(
+                        value = if (targetWeight > 0f) targetWeight.toString() else "",
+                        onValueChange = { value -> value.toFloatOrNull()?.let { targetWeight = it.coerceIn(0f, 5000f); saveScalePreference("target_weight", targetWeight); targetAlerted = false; preTargetAlerted = false }; if (value.isBlank()) { targetWeight = 0f; saveScalePreference("target_weight", 0f) } },
+                        label = { Text("Target weight (g)") }, singleLine = true, modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = defaultDose.toString(),
+                        onValueChange = { it.toFloatOrNull()?.let { v -> defaultDose = v.coerceIn(0f, 500f); saveScalePreference("default_dose", defaultDose) } },
+                        label = { Text("Default dose (g)") }, singleLine = true, modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Start timer automatically when weight rises", Modifier.weight(1f))
+                        Switch(autoTimer, { autoTimer = it; saveScalePreference("auto_timer", it) })
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Weight unit", Modifier.weight(1f))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(weightUnit == "g", { weightUnit = "g"; saveScalePreference("weight_unit", "g") }); Text("g")
+                            RadioButton(weightUnit == "oz", { weightUnit = "oz"; saveScalePreference("weight_unit", "oz") }); Text("oz")
+                        }
+                    }
+                    HorizontalDivider()
+                    if (brewType == "Pour-over") {
+                        Text("POUR-OVER ALERTS", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Highlight flow outside preferred range", Modifier.weight(1f))
+                            Switch(flowAlerts, { flowAlerts = it; saveScalePreference("flow_alerts", it) })
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(flowMin.toString(), { it.toFloatOrNull()?.let { v -> flowMin = v.coerceIn(0f, 30f); saveScalePreference("flow_min", flowMin) } },
+                                label = { Text("Min g/s") }, modifier = Modifier.weight(1f), singleLine = true)
+                            OutlinedTextField(flowMax.toString(), { it.toFloatOrNull()?.let { v -> flowMax = v.coerceIn(0f, 30f); saveScalePreference("flow_max", flowMax) } },
+                                label = { Text("Max g/s") }, modifier = Modifier.weight(1f), singleLine = true)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Progressive vibration toward target", Modifier.weight(1f))
+                            Switch(progressiveVibration, { progressiveVibration = it; saveScalePreference("progressive_vibration", it) })
+                        }
+                        Text("Vibration intensity")
+                        Slider(vibrationStrength, { vibrationStrength = it; saveScalePreference("vibration_strength", it) }, valueRange = 0.1f..1f)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Sound warning 3 g before target", Modifier.weight(1f))
+                            Switch(preTargetSound, { preTargetSound = it; saveScalePreference("pre_target_sound", it) })
+                        }
+                    }
+                    Text("TARGET ALERT", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Play sound when target is reached", Modifier.weight(1f))
+                        Switch(targetSound, { targetSound = it; saveScalePreference("target_sound", it) })
+                    }
+                    HorizontalDivider()
+                    Text("CONNECTED SCALES", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Text("Current: $name · " + if (connected) "Connected" else if (connecting) "Connecting" else "Not connected")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Reconnect to last-used scale automatically", Modifier.weight(1f))
+                        Switch(autoReconnect, { autoReconnect = it; saveScalePreference("auto_reconnect", it) })
+                    }
+                    Text("Preferred scale protocol")
+                    listOf("Automatic", "Timemore", "Standard BLE").forEach { model ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(scaleModel == model, { scaleModel = model; saveScalePreference("scale_model", model) })
+                            Text(model)
+                        }
+                    }
+                    if (savedScales.isNotEmpty()) {
+                        Text("Remembered scales")
+                        savedScales.forEach { entry ->
+                            val address = entry.substringBefore("|")
+                            val label = entry.substringAfter("|", "Bluetooth scale")
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) { Text(label); Text(address, style = MaterialTheme.typography.labelSmall) }
+                                TextButton(onClick = {
+                                    runCatching { connect(adapter.getRemoteDevice(address)) }
+                                        .onFailure { status = "Could not reconnect to $label." }
+                                    showSettings = false
+                                }) { Text("Connect") }
+                            }
+                        }
+                    }
+                    HorizontalDivider()
+                    Text("DOSING CUPS", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Text("Save a cup by placing it on the connected scale and capturing its weight, or enter the weight manually. The selected cup is subtracted from the live weight.")
+                    OutlinedTextField(cupNameInput, { cupNameInput = it }, label = { Text("Cup name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(cupWeightInput, { cupWeightInput = it }, label = { Text("Cup weight (g)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = {
+                            if (cupNameInput.isNotBlank() && connected && hasMeasurement) {
+                                cupWeightInput = netWeight.toString()
+                            }
+                        }, enabled = connected && hasMeasurement, modifier = Modifier.weight(1f)) { Text("Capture weight") }
+                        Button(onClick = {
+                            val grams = cupWeightInput.toDoubleOrNull()
+                            if (cupNameInput.isNotBlank() && grams != null && grams >= 0.0) {
+                                val entry = cupNameInput.trim() + "|" + grams
+                                cupProfiles = cupProfiles + entry
+                                prefs.edit().putStringSet("cup_profiles", cupProfiles).apply()
+                                cupNameInput = ""; cupWeightInput = ""
+                            }
+                        }, modifier = Modifier.weight(1f)) { Text("Save cup") }
+                    }
+                    cupProfiles.forEach { cup ->
+                        val cupName = cup.substringBefore("|")
+                        val grams = cup.substringAfter("|").toDoubleOrNull() ?: 0.0
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selectedCup == cupName, {
+                                selectedCup = cupName
+                                prefs.edit().putString("selected_cup", cupName).apply()
+                            })
+                            Column(Modifier.weight(1f)) { Text(cupName); Text("%.1f g".format(grams), style = MaterialTheme.typography.labelSmall) }
+                            TextButton(onClick = {
+                                cupProfiles = cupProfiles - cup
+                                prefs.edit().putStringSet("cup_profiles", cupProfiles).apply()
+                                if (selectedCup == cupName) { selectedCup = ""; prefs.edit().remove("selected_cup").apply() }
+                            }) { Text("Delete") }
+                        }
+                    }
+                    if (selectedCup.isNotBlank()) Text("Active cup: $selectedCup (tare subtraction applied to displayed and captured weights)")
+                    if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
             confirmButton = { TextButton(onClick = { showSettings = false }) { Text("Done") } },
             dismissButton = {
                 if (prefs.contains("last_address")) TextButton(onClick = {
@@ -861,7 +1144,8 @@ fun ScaleScreen(onBack: () -> Unit) {
                     name = "Bluetooth scale"
                     status = "Saved scale forgotten."
                     showSettings = false
-                }) { Text("Forget scale") }
-            })
+                }) { Text("Forget last scale") }
+            }
+        )
     }
 }
