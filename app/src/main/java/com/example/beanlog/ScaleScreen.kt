@@ -142,14 +142,23 @@ fun ScaleScreen(onBack: () -> Unit) {
 
         dotDecoder.reset()
         standardScale = false
-        gatt = device.connectGatt(context,false,object:BluetoothGattCallback() {
+        gatt = try {
+            device.connectGatt(context,false,object:BluetoothGattCallback() {
+            private fun discoverScaleServices(g: BluetoothGatt) {
+                val started = runCatching { g.discoverServices() }.getOrDefault(false)
+                if (!started) {
+                    status = "Android could not start scale service discovery."
+                    connecting = false
+                    g.disconnect()
+                }
+            }
             override fun onConnectionStateChange(g:BluetoothGatt, s:Int, state:Int) {
                 mainHandler.post {
                     if (gatt !== g) { g.close(); return@post }
                     if (state == BluetoothProfile.STATE_CONNECTED && s == BluetoothGatt.GATT_SUCCESS) {
                         status = "Connected to device. Preparing Bluetooth link…"
                         val requested = runCatching { g.requestMtu(247) }.getOrDefault(false)
-                        if (!requested) g.discoverServices()
+                        if (!requested) discoverScaleServices(g)
                     } else {
                         val shouldReconnect = connected && !userRequestedDisconnect && adapter?.isEnabled == true
                         connected = false
@@ -173,7 +182,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                         status = if (statusCode == BluetoothGatt.GATT_SUCCESS)
                             "Bluetooth link ready (MTU $mtu). Discovering scale services…"
                         else "Using default Bluetooth packet size. Discovering scale services…"
-                        g.discoverServices()
+                        discoverScaleServices(g)
                     }
                 }
             }
@@ -342,10 +351,17 @@ fun ScaleScreen(onBack: () -> Unit) {
                 val copy = value.copyOf()
                 mainHandler.post { if (gatt === g) handleNotification(c,copy) }
             }
-        },BluetoothDevice.TRANSPORT_LE)
+            },BluetoothDevice.TRANSPORT_LE)
+        } catch (e: SecurityException) {
+            status = "Bluetooth connection permission is missing. Allow Nearby devices and retry."
+            null
+        } catch (e: Exception) {
+            status = "Android could not start the Bluetooth connection: ${e.message ?: "Bluetooth error"}."
+            null
+        }
         if (gatt == null) {
             connecting = false
-            status = "Android could not create the Bluetooth connection. Try again."
+            if (status.startsWith("Connecting to")) status = "Android could not create the Bluetooth connection. Try again."
         }
     }
     fun connect(device: BluetoothDevice) {
