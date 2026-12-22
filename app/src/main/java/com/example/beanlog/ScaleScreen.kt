@@ -130,7 +130,7 @@ fun ScaleScreen(onBack: () -> Unit) {
     var targetAlerted by remember { mutableStateOf(false) }
     var preTargetAlerted by remember { mutableStateOf(false) }
     val cupWeightGrams = cupWeightInput.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
-    val netWeight = weight - if (cupCompensationEnabled) cupWeightGrams else 0.0
+    val netWeight = ScaleBehaviour.netWeight(weight, cupWeightGrams, cupCompensationEnabled)
     val displayWeight = if (weightUnit == "oz") netWeight / 28.349523125 else netWeight
     val displayTargetWeight = if (weightUnit == "oz") targetWeight / 28.349523125f else targetWeight
     fun saveScalePreference(key: String, value: Any) {
@@ -974,7 +974,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                         val graphColor = MaterialTheme.colorScheme.primary
                         Canvas(Modifier.fillMaxWidth().height(92.dp)) {
                             if (flowHistory.size > 1) {
-                                val values = flowHistory.map { if (weightUnit == "oz") it / 28.349523125f else it }
+                                val values = flowHistory.map { ScaleBehaviour.flowRateForUnit(it.toDouble(), weightUnit).toFloat() }
                                 val maxValue = (values.maxOrNull() ?: 1f).coerceAtLeast(1f)
                                 val step = size.width / (values.size - 1).coerceAtLeast(1)
                                 for (i in 0 until values.lastIndex) {
@@ -1019,7 +1019,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                     }) { Text("Reset timer") }
                 }
             }
-            Button(onClick = { if (send(0x0D)) { flowRate = 0.0; previousSample = null } },
+            Button(onClick = { if (send(0x0D)) { flowRate = 0.0; previousSample = null; flowHistory.clear() } },
                 enabled = connected && !standardScale, modifier = Modifier.fillMaxWidth().height(68.dp),
                 shape = MaterialTheme.shapes.large) {
                 Icon(Icons.Default.Scale, contentDescription = null)
