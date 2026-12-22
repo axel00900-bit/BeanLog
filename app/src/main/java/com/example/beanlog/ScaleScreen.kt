@@ -914,30 +914,43 @@ fun ScaleScreen(onBack: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            Text(name, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                Column(Modifier.fillMaxWidth().padding(vertical = 30.dp, horizontal = 20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("LIVE WEIGHT", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(name, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (connected) "CONNECTED" else if (connecting) "CONNECTING" else "NOT CONNECTED",
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (battery >= 0) Text("Battery $battery%", style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1.35f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(if (overloaded) "OVERLOAD" else "%.1f".format(displayWeight),
                         style = MaterialTheme.typography.displayLarge, fontWeight = FontWeight.Light,
-                        color = if (overloaded) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
-                    if (!overloaded) Text(weightUnit, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(8.dp))
-                    if (displayFlow) {
-                        Text("%.1f %s/s".format(if (weightUnit == "oz") flowRate / 28.349523125 else flowRate, weightUnit),
-                            style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Medium)
-                        Text(if (standardScale) "ESTIMATED FLOW RATE" else "FLOW RATE",
-                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (standardScale) Text("Estimated from measurement updates", style = MaterialTheme.typography.labelSmall)
+                        color = if (overloaded) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1)
+                    if (!overloaded) Text(weightUnit, style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (displayFlow) {
+                    Column(Modifier.weight(0.9f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("FLOW RATE", style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("%.1f".format(if (weightUnit == "oz") flowRate / 28.349523125 else flowRate),
+                            style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Medium, maxLines = 1)
+                        Text("$weightUnit/s", style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (standardScale) Text("Estimated", style = MaterialTheme.typography.labelSmall)
                         if (brewType == "Pour-over" &&
                             ScaleBehaviour.isFlowOutsideRange(flowAlerts, connected, hasMeasurement, flowRate, flowMin, flowMax)) {
-                            Text("Outside preferred flow range", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+                            Text("Outside preferred range", color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
             }
-            if (battery >= 0) Text("Battery " + battery + "%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (displayTarget && targetWeight > 0f) {
                 val progress = (netWeight / targetWeight).toFloat().coerceIn(0f, 1f)
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -971,43 +984,45 @@ fun ScaleScreen(onBack: () -> Unit) {
                     }
                 }
             }
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("BREW TIMER", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("%d:%02d".format(seconds / 60, seconds % 60), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Light)
-                    Button(onClick = {
-                        val accepted = !connected || standardScale || send(0x02, byteArrayOf(if (running) 2 else 1))
-                        if (accepted) {
-                            val starting = !running
-                            running = starting
-                            autoTimerSuppressed = !starting
-                        }
-                    }, modifier = Modifier.fillMaxWidth().height(60.dp), enabled = connected || !connecting) {
-                        Text(if (running) "STOP TIMER" else "START TIMER", style = MaterialTheme.typography.titleMedium)
+            Column(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("TIME", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("%02d:%02d".format(seconds / 60, seconds % 60),
+                    style = MaterialTheme.typography.displayLarge, fontWeight = FontWeight.Light)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Button(onClick = {
+                    val accepted = !connected || standardScale || send(0x02, byteArrayOf(if (running) 2 else 1))
+                    if (accepted) {
+                        val starting = !running
+                        running = starting
+                        autoTimerSuppressed = !starting
                     }
-                    TextButton(onClick = {
-                        val accepted = !connected || standardScale || send(0x02, byteArrayOf(3))
-                        if (accepted) {
-                            seconds = 0
-                            running = false
-                            autoTimerSuppressed = false
-                            flowRate = 0.0
-                            previousSample = null
-                            flowHistory.clear()
-                            targetAlerted = false
-                            preTargetAlerted = false
-                        }
-                    }) { Text("Reset timer") }
+                }, modifier = Modifier.weight(1f).height(66.dp), enabled = connected || !connecting) {
+                    Text(if (running) "STOP TIMER" else "START TIMER", style = MaterialTheme.typography.titleMedium)
+                }
+                Button(onClick = { if (send(0x0D)) { flowRate = 0.0; previousSample = null; flowHistory.clear() } },
+                    enabled = connected && !standardScale, modifier = Modifier.weight(1f).height(66.dp),
+                    shape = MaterialTheme.shapes.large) {
+                    Icon(Icons.Default.Scale, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("TARE", style = MaterialTheme.typography.titleLarge)
                 }
             }
-            Button(onClick = { if (send(0x0D)) { flowRate = 0.0; previousSample = null; flowHistory.clear() } },
-                enabled = connected && !standardScale, modifier = Modifier.fillMaxWidth().height(68.dp),
-                shape = MaterialTheme.shapes.large) {
-                Icon(Icons.Default.Scale, contentDescription = null)
-                Spacer(Modifier.width(10.dp))
-                Text("TARE", style = MaterialTheme.typography.titleLarge)
-            }
+            TextButton(onClick = {
+                val accepted = !connected || standardScale || send(0x02, byteArrayOf(3))
+                if (accepted) {
+                    seconds = 0
+                    running = false
+                    autoTimerSuppressed = false
+                    flowRate = 0.0
+                    previousSample = null
+                    flowHistory.clear()
+                    targetAlerted = false
+                    preTargetAlerted = false
+                }
+            }) { Text("Reset timer") }
             if (!connected || connecting || scanning) {
                 OutlinedButton(onClick = { scan() }, enabled = !connecting && !connected && !scanning, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Default.BluetoothSearching, contentDescription = null)
