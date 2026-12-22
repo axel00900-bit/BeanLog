@@ -101,6 +101,8 @@ fun ScaleScreen(onBack: () -> Unit) {
     var defaultDose by remember { mutableFloatStateOf(prefs.getFloat("default_dose", 18f)) }
     var autoTimer by remember { mutableStateOf(prefs.getBoolean("auto_timer", false)) }
     var flowAlerts by remember { mutableStateOf(prefs.getBoolean("flow_alerts", false)) }
+    var flowAlertSound by remember { mutableStateOf(prefs.getBoolean("flow_alert_sound", false)) }
+    var lastFlowAlertAt by remember { mutableLongStateOf(0L) }
     var flowMin by remember { mutableFloatStateOf(prefs.getFloat("flow_min", 1f)) }
     var flowMax by remember { mutableFloatStateOf(prefs.getFloat("flow_max", 3f)) }
     var progressiveVibration by remember { mutableStateOf(prefs.getBoolean("progressive_vibration", false)) }
@@ -732,9 +734,9 @@ fun ScaleScreen(onBack: () -> Unit) {
         }
     }
     LaunchedEffect(running, connected, standardScale) { while(running) { delay(1000); if (!connected || standardScale) seconds++ } }
-    DisposableEffect(keepScreenAwake) {
+    DisposableEffect(keepScreenAwake, connected) {
         val window = (context as? Activity)?.window
-        if (keepScreenAwake) window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (keepScreenAwake && connected) window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose { window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
@@ -754,6 +756,18 @@ fun ScaleScreen(onBack: () -> Unit) {
             delay(450)
         }
         if (!progressiveVibration) vibrator?.cancel()
+    }
+    LaunchedEffect(flowRate, flowAlerts, flowAlertSound, brewType, connected, flowMin, flowMax) {
+        val outsidePreferredRange = brewType == "Pour-over" && flowAlerts &&
+            (flowRate < flowMin || flowRate > flowMax)
+        val now = SystemClock.elapsedRealtime()
+        if (outsidePreferredRange && flowAlertSound && connected && now - lastFlowAlertAt > 3000L) {
+            ToneGenerator(AudioManager.STREAM_NOTIFICATION, 60).apply {
+                startTone(ToneGenerator.TONE_PROP_BEEP, 80)
+                release()
+            }
+            lastFlowAlertAt = now
+        }
     }
     LaunchedEffect(netWeight, targetWeight, preTargetSound, targetSound) {
         if (targetWeight > 0f) {
@@ -896,7 +910,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                                 }
                             }
                         }
-                        Text("Live flow · g/s", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Live flow · $weightUnit/s", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -1040,6 +1054,10 @@ fun ScaleScreen(onBack: () -> Unit) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Highlight flow outside preferred range", Modifier.weight(1f))
                             Switch(flowAlerts, { flowAlerts = it; saveScalePreference("flow_alerts", it) })
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Play a sound when flow is outside range", Modifier.weight(1f))
+                            Switch(flowAlertSound, { flowAlertSound = it; saveScalePreference("flow_alert_sound", it) })
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(flowMin.toString(), { it.toFloatOrNull()?.let { v -> flowMin = v.coerceIn(0f, 30f); saveScalePreference("flow_min", flowMin) } },
