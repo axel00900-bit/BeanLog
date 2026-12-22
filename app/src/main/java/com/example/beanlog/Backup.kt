@@ -207,10 +207,14 @@ object BeanLogBackup {
      * All database writes happen in one Room transaction; newly copied photos are cleaned up
      * if the transaction fails.
      */
-    suspend fun restore(context: Context, dao: BeanDao, contents: BackupContents): RestoreResult {
+    suspend fun restore(context: Context, dao: BeanDao, contents: BackupContents): RestoreResult =
+        restore(context, AppDb.create(context), contents)
+
+    internal suspend fun restore(context: Context, database: AppDb, contents: BackupContents): RestoreResult {
+        val dao = database.dao()
         val copiedPhotos = mutableListOf<File>()
         return try {
-            AppDb.create(context).withTransaction {
+            database.withTransaction {
                 val currentBeans = dao.allBeans().toMutableList()
                 val beanIds = mutableMapOf<Long, Long>()
                 var beansAdded = 0
