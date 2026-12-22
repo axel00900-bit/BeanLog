@@ -25,8 +25,6 @@ import android.media.ToneGenerator
 import android.os.VibrationEffect
 import android.os.Vibrator
 import androidx.compose.foundation.Canvas
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -744,14 +742,14 @@ fun ScaleScreen(onBack: () -> Unit) {
             if (!connected || standardScale || send(0x02, byteArrayOf(1))) running = true
         }
     }
-    LaunchedEffect(progressiveVibration, targetWeight, netWeight, connected) {
+    LaunchedEffect(progressiveVibration, targetWeight, netWeight, connected, vibrationStrength) {
         val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
         while (progressiveVibration && targetWeight > 0f && connected && netWeight > 0.0 && netWeight < targetWeight) {
             val proximity = (netWeight / targetWeight).toFloat().coerceIn(0f, 0.99f)
             val duration = (25 + proximity * 150).toLong()
             val amplitude = (35 + proximity * 220 * vibrationStrength).toInt().coerceIn(1, 255)
             if (Build.VERSION.SDK_INT >= 26) vibrator?.vibrate(VibrationEffect.createOneShot(duration, amplitude))
-            else @Suppress("DEPRECATION") vibrator?.vibrate(duration)
+            else vibrator?.vibrate(duration)
             delay(450)
         }
         if (!progressiveVibration) vibrator?.cancel()
@@ -877,7 +875,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                         Text("%.1f / %.1f %s".format(displayWeight, displayTargetWeight, weightUnit), style = MaterialTheme.typography.labelSmall)
                     }
                     LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(9.dp),
-                        color = MaterialTheme.colorScheme.primary)
+                        color = Color(0xFF2E7D32))
                 }
             }
             if (displayGraph) {
