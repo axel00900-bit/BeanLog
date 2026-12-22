@@ -29,13 +29,21 @@ class ScaleProtocolsTest {
     }
 
     @Test
+    fun encodesTareCommandWithTimemoreCrcByteOrder() {
+        val expected = byteArrayOf(
+            0xA5.toByte(), 0x5A, 0x03, 0x0D, 0, 0, 0x64, 0xD1.toByte()
+        )
+        assertEquals(expected.toList(), ScaleProtocols.encodeTimemoreCommand(0x0D).toList())
+    }
+
+    @Test
     fun timemoreDecoderHandlesFragmentedFrames() {
         val decoder = ScaleProtocols.TimemoreDecoder()
         val frame = timemoreWeightFrame(1234, 56, 42)
         assertEquals(emptyList<ScaleProtocols.TimemoreEvent>(), decoder.accept(frame.copyOfRange(0, 5)))
         val events = decoder.accept(frame.copyOfRange(5, frame.size))
         assertEquals(
-            listOf(ScaleProtocols.TimemoreEvent.Weight(123.4, 5.6, 42)),
+            listOf(ScaleProtocols.TimemoreEvent.Weight(123.4, 5.6, 42, false)),
             events
         )
     }
@@ -46,20 +54,30 @@ class ScaleProtocolsTest {
         val frames = timemoreWeightFrame(100, 0, 1) + timemoreWeightFrame(200, 10, 2)
         assertEquals(
             listOf(
-                ScaleProtocols.TimemoreEvent.Weight(10.0, 0.0, 1),
-                ScaleProtocols.TimemoreEvent.Weight(20.0, 1.0, 2)
+                ScaleProtocols.TimemoreEvent.Weight(10.0, 0.0, 1, false),
+                ScaleProtocols.TimemoreEvent.Weight(20.0, 1.0, 2, false)
             ),
             decoder.accept(frames)
         )
     }
 
-    private fun timemoreWeightFrame(weight: Int, flow: Int, seconds: Int): ByteArray {
+    @Test
+    fun timemoreDecoderReadsOverloadFlag() {
+        val decoder = ScaleProtocols.TimemoreDecoder()
+        assertEquals(
+            listOf(ScaleProtocols.TimemoreEvent.Weight(12.3, 0.0, 0, true)),
+            decoder.accept(timemoreWeightFrame(123, 0, 0, overloaded = true))
+        )
+    }
+
+    private fun timemoreWeightFrame(weight: Int, flow: Int, seconds: Int, overloaded: Boolean = false): ByteArray {
         val payload = byteArrayOf(
             (weight shr 24).toByte(), (weight shr 16).toByte(),
             (weight shr 8).toByte(), weight.toByte(),
             (flow shr 8).toByte(), flow.toByte(),
-            (seconds shr 8).toByte(), seconds.toByte()
+            (seconds shr 8).toByte(), seconds.toByte(),
+            if (overloaded) 1 else 0
         )
-        return byteArrayOf(0xA5.toByte(), 0x5A, 0x01, 0x01, 0, 8) + payload + byteArrayOf(0, 0)
+        return byteArrayOf(0xA5.toByte(), 0x5A, 0x01, 0x01, 0, 9) + payload + byteArrayOf(0, 0)
     }
 }
