@@ -6,6 +6,7 @@ import android.bluetooth.*
 import android.bluetooth.BluetoothStatusCodes
 import android.bluetooth.le.*
 import android.companion.AssociationRequest
+import android.companion.AssociationInfo
 import android.companion.BluetoothLeDeviceFilter
 import android.companion.CompanionDeviceManager
 import android.content.Context
@@ -247,28 +248,61 @@ fun ScaleScreen(onBack: () -> Unit) {
         }
     }
     fun openAndroidDevicePicker() {
-        status = "Opening Android's Bluetooth device picker…"
+        status = "Opening Android Bluetooth device picker…"
         val request = AssociationRequest.Builder()
             .addDeviceFilter(BluetoothLeDeviceFilter.Builder().build())
             .setSingleDevice(false)
             .build()
         try {
-            companionManager.associate(request, object : CompanionDeviceManager.Callback() {
+            val callback = object : CompanionDeviceManager.Callback() {
+                override fun onAssociationPending(chooserLauncher: android.content.IntentSender) {
+                    mainHandler.post {
+                        status = "Choose your scale in the Android device picker."
+                        devicePicker.launch(IntentSenderRequest.Builder(chooserLauncher).build())
+                    }
+                }
+                override fun onAssociationCreated(associationInfo: AssociationInfo) {
+                    mainHandler.post {
+                        val address = associationInfo.deviceMacAddress?.toString()
+                        if (address.isNullOrBlank()) {
+                            status = "Android selected the device but did not provide its Bluetooth address."
+                        } else {
+                            runCatching { adapter?.getRemoteDevice(address) }
+                                .onSuccess { device ->
+                                    if (device != null) {
+                                        status = "Android selected the scale. Connecting…"
+                                        connect(device)
+                                    } else {
+                                        status = "Android selected the scale, but BeanLog could not access it."
+                                    }
+                                }
+                                .onFailure { error ->
+                                    status = "Selected device address could not be opened: " + (error.message ?: "Bluetooth error")
+                                }
+                        }
+                    }
+                }
                 override fun onDeviceFound(chooserLauncher: android.content.IntentSender) {
                     mainHandler.post {
+                        status = "Choose your scale in the Android device picker."
                         devicePicker.launch(IntentSenderRequest.Builder(chooserLauncher).build())
                     }
                 }
                 override fun onFailure(error: CharSequence?) {
                     mainHandler.post {
-                        status = "Android couldn't open Bluetooth device selection. " + (error?.toString() ?: "Try again.")
+                        status = "Android could not complete Bluetooth device selection. " + (error?.toString() ?: "Try again.")
                     }
                 }
-            }, mainHandler)
+            }
+            if (Build.VERSION.SDK_INT >= 33) {
+                companionManager.associate(request, java.util.concurrent.Executor { command -> mainHandler.post(command) }, callback)
+            } else {
+                companionManager.associate(request, callback, mainHandler)
+            }
         } catch (e: SecurityException) {
             status = "Android Bluetooth permission is missing. Allow Nearby devices and try again."
         } catch (e: Exception) {
-            status = "Could not open Android Bluetooth device selection. ${e.message ?: "Try again."}"
+            status = "Could not open Android Bluetooth device selection. " + (e.message ?: "Try again.")
         }
     }
     val scanCb = remember {
