@@ -688,6 +688,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                 status = "Bluetooth connection setup timed out. Wake the scale and try again."
                 runCatching { activeGatt.disconnect(); activeGatt.close() }
                 gatt = null
+                if (autoReconnectActive && autoReconnectAttempts < 3) reconnectRequested = true
             }
         }
     }
