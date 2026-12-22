@@ -442,7 +442,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                             val change = measured - previous.second
                             flowRate = if (elapsed in 100..2500 && change >= 0.0)
                                 (change / (elapsed / 1000.0)).coerceIn(0.0,99.9) else 0.0
-                            flowHistory.add(flowRate.toFloat()); if (flowHistory.size > 90) flowHistory.removeAt(0)
+                            flowHistory.add(FlowSample(now, flowRate.toFloat())); if (flowHistory.size > 1800) flowHistory.removeAt(0)
                         }
                         previousSample = now to measured
                         weight = measured
