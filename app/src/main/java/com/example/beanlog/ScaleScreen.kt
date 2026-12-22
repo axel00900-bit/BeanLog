@@ -286,6 +286,10 @@ fun ScaleScreen(onBack: () -> Unit) {
                 mainHandler.post { if (gatt === g) handleNotification(c,copy) }
             }
         },BluetoothDevice.TRANSPORT_LE)
+        if (gatt == null) {
+            connecting = false
+            status = "Android could not create the Bluetooth connection. Try again."
+        }
     }
     fun connect(device: BluetoothDevice) {
         if (connecting || connected) return
@@ -515,13 +519,17 @@ fun ScaleScreen(onBack: () -> Unit) {
             status = "Could not start Bluetooth scanning. Toggle Bluetooth off and retry."
         }
     }
+    val latestGatt by rememberUpdatedState(gatt)
     DisposableEffect(Unit) {
         val address=prefs.getString("last_address",null)
         if(address!=null && permitted() && adapter?.isEnabled==true) runCatching { connect(adapter.getRemoteDevice(address)) }
             .onFailure { status="Could not reconnect. Tap Connect to find your scale." }
-        onDispose { runCatching { adapter?.bluetoothLeScanner?.stopScan(scanCb) }; gatt?.close() }
+        onDispose {
+            runCatching { adapter?.bluetoothLeScanner?.stopScan(scanCb) }
+            latestGatt?.let { runCatching { it.disconnect(); it.close() } }
+        }
     }
-    LaunchedEffect(running) { while(running) { delay(1000); seconds++ } }
+    LaunchedEffect(running, connected, standardScale) { while(running) { delay(1000); if (!connected || standardScale) seconds++ } }
     LaunchedEffect(scanning) {
         if (scanning) {
             delay(15000)
@@ -540,8 +548,8 @@ fun ScaleScreen(onBack: () -> Unit) {
     }) { pad ->
         Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(18.dp),
             horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(14.dp)) {
-            Text("TIMEMORE BLACK MIRROR DOT",style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold)
-            Text(if(connected) "Connected" else if(scanning) "Searching…" else "Not connected",style=MaterialTheme.typography.titleMedium)
+            Text(name.uppercase(),style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold)
+            Text(when { connected -> "Connected"; connecting -> "Connecting…"; scanning -> "Searching…"; else -> "Not connected" },style=MaterialTheme.typography.titleMedium)
             Text(status,style=MaterialTheme.typography.bodySmall)
             Text(if (scanning) "Scanning all Bluetooth LE advertisements (no device or service filters)…" else "Bluetooth LE devices detected: ${found.size}",
                 style=MaterialTheme.typography.labelSmall, color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -558,7 +566,25 @@ fun ScaleScreen(onBack: () -> Unit) {
             } }
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 Button(onClick={if (send(0x0D)) { flowRate=0.0; previousSample=null }},enabled=connected && !standardScale,modifier=Modifier.weight(1f)){Text("Tare")}
-                OutlinedButton(onClick={scan()},modifier=Modifier.weight(1f)){Icon(Icons.Default.BluetoothSearching,null);Text("Connect")}
+                OutlinedButton(onClick={scan()},enabled=!connecting && !connected,modifier=Modifier.weight(1f)){Icon(Icons.Default.BluetoothSearching,null);Text("Connect")}
+            }
+            if (connected || connecting) {
+                OutlinedButton(onClick={
+                    pendingBondDevice = null
+                    runCatching { gatt?.disconnect(); gatt?.close() }
+                    gatt = null; writer = null; connected = false; connecting = false
+                    status = "Disconnected from scale."
+                }, modifier=Modifier.fillMaxWidth()) { Text("Disconnect") }
+            }
+            if (prefs.contains("last_address")) {
+                TextButton(onClick={
+                    pendingBondDevice = null
+                    runCatching { gatt?.disconnect(); gatt?.close() }
+                    gatt = null; writer = null; connected = false; connecting = false
+                    prefs.edit().remove("last_address").remove("last_name").apply()
+                    name = "Bluetooth scale"
+                    status = "Saved scale forgotten."
+                }) { Text("Forget saved scale") }
             }
             found.forEach { result ->
                 val device = result.device
