@@ -130,6 +130,8 @@ abstract class AppDb : RoomDatabase() {
     abstract fun dao(): BeanDao
 
     companion object {
+        @Volatile private var INSTANCE: AppDb? = null
+
         private val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE Bean ADD COLUMN origin TEXT NOT NULL DEFAULT ''")
@@ -267,10 +269,13 @@ abstract class AppDb : RoomDatabase() {
             }
         }
 
-        fun create(c: Context) =
-            Room.databaseBuilder(c, AppDb::class.java, "beans.db")
-                .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
-                // Never silently erase a user's coffee records when a migration is missing.
-                .build()
+        fun create(c: Context): AppDb =
+            INSTANCE ?: synchronized(this) {
+                INSTANCE ?: Room.databaseBuilder(c.applicationContext, AppDb::class.java, "beans.db")
+                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
+                    // Never silently erase a user's coffee records when a migration is missing.
+                    .build()
+                    .also { INSTANCE = it }
+            }
     }
 }
