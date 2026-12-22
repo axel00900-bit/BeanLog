@@ -2230,21 +2230,6 @@ fun BeanList(dao: BeanDao, onOpen: (Long) -> Unit, onAdd: () -> Unit, onRoasters
                 "The backup could not be created: ${result.exceptionOrNull()?.localizedMessage ?: "unknown error"}"
         }
     }
-    val createExcelLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-    ) { uri ->
-        if (uri != null) scope.launch {
-            val result = runCatching {
-                withContext(Dispatchers.IO) {
-                    val output = context.contentResolver.openOutputStream(uri)
-                        ?: error("Could not open the selected location.")
-                    output.use { BeanLogExcelExport.write(dao, it) }
-                }
-            }
-            backupMessage = if (result.isSuccess) "Your Excel export was saved successfully." else
-                "The Excel export could not be created: ${result.exceptionOrNull()?.localizedMessage ?: "unknown error"}"
-        }
-    }
     val openBackupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -2368,19 +2353,7 @@ fun BeanList(dao: BeanDao, onOpen: (Long) -> Unit, onAdd: () -> Unit, onRoasters
             Text("When enabled, BeanLog asks whether you liked each brew 30 minutes after it is saved. Notifications must also be allowed by Android.",style=MaterialTheme.typography.bodySmall)
             HorizontalDivider()
             Text("Backup & Restore",style=MaterialTheme.typography.titleMedium,color=DarkRoast)
-            Text("Export your coffee records to a spreadsheet, or create a full backup that can be restored in BeanLog.",style=MaterialTheme.typography.bodySmall)
-            OutlinedButton(
-                onClick={
-                    settingsOpen=false
-                    val filename="BeanLog-export-${SimpleDateFormat("yyyyMMdd-HHmm",Locale.US).format(Date())}.xlsx"
-                    createExcelLauncher.launch(filename)
-                },
-                modifier=Modifier.fillMaxWidth()
-            ) {
-                Icon(Icons.Default.TableChart,contentDescription=null)
-                Spacer(Modifier.width(8.dp))
-                Text("Export to Excel (.xlsx)")
-            }
+            Text("Create a full backup of your coffee records and photos, or restore a previous BeanLog backup.",style=MaterialTheme.typography.bodySmall)
             OutlinedButton(
                 onClick={
                     settingsOpen=false
