@@ -949,7 +949,8 @@ fun ScaleScreen(onBack: () -> Unit) {
                         Text(if (standardScale) "ESTIMATED FLOW RATE" else "FLOW RATE",
                             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (standardScale) Text("Estimated from measurement updates", style = MaterialTheme.typography.labelSmall)
-                        if (flowAlerts && brewType == "Pour-over" && (flowRate < flowMin || flowRate > flowMax)) {
+                        if (brewType == "Pour-over" &&
+                            ScaleBehaviour.isFlowOutsideRange(flowAlerts, connected, hasMeasurement, flowRate, flowMin, flowMax)) {
                             Text("Outside preferred flow range", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
                         }
                     }
