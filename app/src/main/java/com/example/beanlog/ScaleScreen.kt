@@ -122,7 +122,8 @@ fun ScaleScreen(onBack: () -> Unit) {
     }
     var cupCompensationEnabled by remember { mutableStateOf(prefs.getBoolean("cup_compensation_enabled", false)) }
     var savedScales by remember { mutableStateOf(prefs.getStringSet("saved_scales", emptySet())?.toSet() ?: emptySet()) }
-    val flowHistory = remember { mutableStateListOf<Float>() }
+    data class FlowSample(val timeMs: Long, val rate: Float)
+    val flowHistory = remember { mutableStateListOf<FlowSample>() }
     var targetAlerted by remember { mutableStateOf(false) }
     var preTargetAlerted by remember { mutableStateOf(false) }
     val cupWeightGrams = cupWeightInput.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
@@ -414,7 +415,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                                 overloaded = event.overloaded
                                 hasMeasurement = true
                                 flowRate = if (event.overloaded) 0.0 else event.flowGramsPerSecond.coerceIn(0.0,99.9)
-                                flowHistory.add(flowRate.toFloat()); if (flowHistory.size > 90) flowHistory.removeAt(0)
+                                flowHistory.add(FlowSample(SystemClock.elapsedRealtime(), flowRate.toFloat())); if (flowHistory.size > 1800) flowHistory.removeAt(0)
                                 seconds = event.seconds
                             }
                             is ScaleProtocols.TimemoreEvent.Battery -> battery = event.percent
@@ -970,10 +971,15 @@ fun ScaleScreen(onBack: () -> Unit) {
                         val graphColor = MaterialTheme.colorScheme.primary
                         val gridColor = MaterialTheme.colorScheme.outlineVariant
                         val graphValues = flowHistory.map {
-                            ScaleBehaviour.flowRateForUnit(it.toDouble(), weightUnit).toFloat()
+                            it to ScaleBehaviour.flowRateForUnit(it.rate.toDouble(), weightUnit).toFloat()
                         }
-                        val observedMax = (graphValues.maxOrNull() ?: 0f).coerceAtLeast(0f)
+                        val observedMax = (graphValues.maxOfOrNull { it.second } ?: 0f).coerceAtLeast(0f)
                         val axisMax = (kotlin.math.ceil((observedMax * 1.2f).toDouble()).toInt()).coerceAtLeast(1).toFloat()
+                        val elapsedSeconds = if (flowHistory.size > 1)
+                            ((flowHistory.last().timeMs - flowHistory.first().timeMs).coerceAtLeast(0L) / 1000f)
+                        else 0f
+                        val timeWindowSeconds = maxOf(30, (kotlin.math.ceil(elapsedSeconds / 10f).toInt() * 10))
+                        val middleTimeSeconds = timeWindowSeconds / 2
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.height(104.dp), verticalArrangement = Arrangement.SpaceBetween,
@@ -993,23 +999,32 @@ fun ScaleScreen(onBack: () -> Unit) {
                                     drawLine(gridColor, androidx.compose.ui.geometry.Offset(0f, y),
                                         androidx.compose.ui.geometry.Offset(size.width, y), strokeWidth = 1.dp.toPx())
                                 }
+                                val xMiddle = size.width * 0.5f
+                                drawLine(gridColor, androidx.compose.ui.geometry.Offset(xMiddle, 0f),
+                                    androidx.compose.ui.geometry.Offset(xMiddle, size.height), strokeWidth = 1.dp.toPx())
                                 if (graphValues.size > 1) {
-                                    val step = size.width / (graphValues.size - 1).coerceAtLeast(1)
+                                    val origin = flowHistory.first().timeMs
                                     for (i in 0 until graphValues.lastIndex) {
-                                        val v1 = graphValues[i].coerceIn(0f, axisMax)
-                                        val v2 = graphValues[i + 1].coerceIn(0f, axisMax)
+                                        val first = graphValues[i]
+                                        val second = graphValues[i + 1]
+                                        val x1 = (((first.first.timeMs - origin) / 1000f) / timeWindowSeconds) * size.width
+                                        val x2 = (((second.first.timeMs - origin) / 1000f) / timeWindowSeconds) * size.width
+                                        val v1 = first.second.coerceIn(0f, axisMax)
+                                        val v2 = second.second.coerceIn(0f, axisMax)
                                         val y1 = size.height - (v1 / axisMax) * size.height
                                         val y2 = size.height - (v2 / axisMax) * size.height
-                                        drawLine(graphColor, androidx.compose.ui.geometry.Offset(i * step, y1),
-                                            androidx.compose.ui.geometry.Offset((i + 1) * step, y2), strokeWidth = 2.dp.toPx())
+                                        drawLine(graphColor, androidx.compose.ui.geometry.Offset(x1, y1),
+                                            androidx.compose.ui.geometry.Offset(x2, y2), strokeWidth = 2.dp.toPx())
                                     }
                                 }
                             }
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Oldest", style = MaterialTheme.typography.labelSmall,
+                            Text("0s", style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("Latest", style = MaterialTheme.typography.labelSmall,
+                            Text("${middleTimeSeconds}s", style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${timeWindowSeconds}s", style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Text("Flow rate · $weightUnit/s", style = MaterialTheme.typography.labelSmall,
