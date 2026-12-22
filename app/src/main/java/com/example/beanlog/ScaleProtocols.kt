@@ -11,8 +11,22 @@ internal object ScaleProtocols {
     val STANDARD_WEIGHT_SERVICE = UUID.fromString("0000181d-0000-1000-8000-00805f9b34fb")
     val STANDARD_WEIGHT_MEASUREMENT = UUID.fromString("00002a9d-0000-1000-8000-00805f9b34fb")
 
+    /** Encodes a Timemore app-to-scale write command. CRC bytes are sent high byte first. */
+    fun encodeTimemoreCommand(cmd: Int, payload: ByteArray = byteArrayOf()): ByteArray {
+        val frame = byteArrayOf(
+            0xA5.toByte(), 0x5A, 0x03, cmd.toByte(),
+            (payload.size shr 8).toByte(), payload.size.toByte()
+        ) + payload
+        var crc = 0xFFFF
+        frame.forEach { byte ->
+            crc = crc xor (byte.toInt() and 0xFF)
+            repeat(8) { crc = if ((crc and 1) != 0) (crc ushr 1) xor 0xA001 else crc ushr 1 }
+        }
+        return frame + byteArrayOf((crc shr 8).toByte(), crc.toByte())
+    }
+
     sealed class TimemoreEvent {
-        data class Weight(val grams: Double, val flowGramsPerSecond: Double, val seconds: Int) : TimemoreEvent()
+        data class Weight(val grams: Double, val flowGramsPerSecond: Double, val seconds: Int, val overloaded: Boolean) : TimemoreEvent()
         data class Battery(val percent: Int) : TimemoreEvent()
     }
 
@@ -46,12 +60,13 @@ internal object ScaleProtocols {
                 if (frame[2] != 0x01.toByte()) continue
                 val p = frame.copyOfRange(6, 6 + payloadLength)
                 when (frame[3].toInt() and 255) {
-                    0x01 -> if (p.size >= 8) {
+                    0x01 -> if (p.size >= 9) {
                         val rawWeight = ((p[0].toInt() and 255) shl 24) or ((p[1].toInt() and 255) shl 16) or
                             ((p[2].toInt() and 255) shl 8) or (p[3].toInt() and 255)
                         val rawFlow = (((p[4].toInt() and 255) shl 8) or (p[5].toInt() and 255)).toShort().toInt()
                         val timer = ((p[6].toInt() and 255) shl 8) or (p[7].toInt() and 255)
-                        events += TimemoreEvent.Weight(rawWeight / 10.0, rawFlow / 10.0, timer)
+                        val overloaded = p[8].toInt() != 0
+                        events += TimemoreEvent.Weight(rawWeight / 10.0, rawFlow / 10.0, timer, overloaded)
                     }
                     0x05 -> if (p.size >= 2) events += TimemoreEvent.Battery(p[1].toInt() and 255)
                 }
