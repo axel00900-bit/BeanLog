@@ -2385,21 +2385,17 @@ fun BeanList(dao: BeanDao, onOpen: (Long) -> Unit, onAdd: () -> Unit, onRoasters
         val preview = pendingPreview
         if (preview != null) AlertDialog(
             onDismissRequest={if(!restoreBusy){pendingBackup=null;pendingPreview=null}},
-            title={Text("Restore BeanLog backup?",color=DarkRoast)},
+            title={Text("Import BeanLog backup?",color=DarkRoast)},
             text={
                 Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     Text("This backup contains:")
                     Text("• ${preview.beans} coffee beans")
                     Text("• ${preview.bags} coffee bags")
                     Text("• ${preview.shots} brews")
-                    Text("Choose how to restore this data.")
+                    Text("This import adds records from the backup without deleting existing data.")
                     Text(
-                        "Merge will add ${preview.beansToAdd} beans, ${preview.bagsToAdd} bags and ${preview.shotsToAdd} brews. Existing matches will be skipped.",
-                        style=MaterialTheme.typography.bodySmall
-                    )
-                    Text(
-                        "Replace permanently clears your current beans, bags and brew history, then restores all ${preview.beans} beans, ${preview.bags} bags and ${preview.shots} brews from this backup.",
-                        style=MaterialTheme.typography.bodySmall
+                        "Will add up to ${preview.beansToAdd} beans, ${preview.bagsToAdd} bags and ${preview.shotsToAdd} brews. Existing matches are skipped.",
+                        style = MaterialTheme.typography.bodySmall
                     )
                     if(restoreBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
