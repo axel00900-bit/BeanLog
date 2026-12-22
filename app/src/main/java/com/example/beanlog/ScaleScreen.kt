@@ -108,6 +108,20 @@ fun ScaleScreen(onBack: () -> Unit) {
         if (!accepted) status = "Android rejected the scale command. Please retry."
         return accepted
     }
+    fun sendRead(cmd: Int): Boolean {
+        val g = gatt ?: return false
+        val ch = writer ?: return false
+        val bytes = ScaleProtocols.encodeTimemoreRead(cmd)
+        val accepted = if (Build.VERSION.SDK_INT >= 33) {
+            g.writeCharacteristic(ch, bytes, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) == BluetoothStatusCodes.SUCCESS
+        } else {
+            ch.value = bytes
+            ch.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+            g.writeCharacteristic(ch)
+        }
+        if (!accepted) status = "Android rejected a scale status request."
+        return accepted
+    }
     fun startGattConnection(device: BluetoothDevice) {
         connecting = true
         connected = false
@@ -257,8 +271,13 @@ fun ScaleScreen(onBack: () -> Unit) {
                         connecting = false
                         status = if (standardScale) "Connected to standard Bluetooth scale. Waiting for first measurement…"
                             else "Connected to $name. Setting grams mode…"
-                        if (!standardScale && !send(0x06, byteArrayOf(0))) {
-                            status = "Connected, but BeanLog could not set the scale to grams."
+                        if (!standardScale) {
+                            if (!send(0x06, byteArrayOf(0))) {
+                                status = "Connected, but BeanLog could not set the scale to grams."
+                            } else {
+                                sendRead(0x05)
+                                sendRead(0x02)
+                            }
                         }
                     } else {
                         connected = false
@@ -280,6 +299,10 @@ fun ScaleScreen(onBack: () -> Unit) {
                                 seconds = event.seconds
                             }
                             is ScaleProtocols.TimemoreEvent.Battery -> battery = event.percent
+                            is ScaleProtocols.TimemoreEvent.TimerState -> {
+                                running = event.state == 1
+                                if (event.state == 3) seconds = 0
+                            }
                         }
                     }
                 } else if (characteristic.uuid == WEIGHT_MEASUREMENT) {
