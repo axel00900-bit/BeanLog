@@ -376,6 +376,7 @@ fun ScaleScreen(onBack: () -> Unit) {
         if (gatt == null) {
             connecting = false
             if (status.startsWith("Connecting to")) status = "Android could not create the Bluetooth connection. Try again."
+            if (autoReconnectActive && autoReconnectAttempts < 3) reconnectRequested = true
         }
     }
     fun connect(device: BluetoothDevice, automatic: Boolean = false) {
@@ -424,7 +425,12 @@ fun ScaleScreen(onBack: () -> Unit) {
                 if (bonded == null || bonded.address != pendingBondDevice?.address) return
                 when (intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.ERROR)) {
                     BluetoothDevice.BOND_BONDED -> { pendingBondDevice = null; startGattConnection(bonded) }
-                    BluetoothDevice.BOND_NONE -> { pendingBondDevice = null; connecting = false; status = "Pairing was cancelled or rejected. Try again with the scale awake." }
+                    BluetoothDevice.BOND_NONE -> {
+                        pendingBondDevice = null
+                        connecting = false
+                        status = "Pairing was cancelled or rejected. Try again with the scale awake."
+                        if (autoReconnectActive && autoReconnectAttempts < 3) reconnectRequested = true
+                    }
                 }
             }
         }
@@ -697,6 +703,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                 pendingBondDevice = null
                 connecting = false
                 status = "Bluetooth pairing timed out. Keep the scale awake and try again."
+                if (autoReconnectActive && autoReconnectAttempts < 3) reconnectRequested = true
             }
         }
     }
