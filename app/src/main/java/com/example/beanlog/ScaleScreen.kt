@@ -356,8 +356,8 @@ fun ScaleScreen(onBack: () -> Unit) {
             val started = runCatching { device.createBond() }.getOrDefault(false)
             if (!started && device.bondState != BluetoothDevice.BOND_BONDING) {
                 pendingBondDevice = null
-                connecting = false
-                status = "Android could not start pairing. Put the scale into pairing mode and retry."
+                status = "Pairing is unavailable; trying a direct Bluetooth connection…"
+                startGattConnection(device)
             }
         }
     }
