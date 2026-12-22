@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothSearching
 import androidx.compose.material.icons.filled.Scale
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -734,46 +735,85 @@ fun ScaleScreen(onBack: () -> Unit) {
             }
         }
     }
-    Scaffold(containerColor=androidx.compose.ui.graphics.Color.Transparent,topBar={
-        TopAppBar(title={Text("Bluetooth Scale")},navigationIcon={IconButton(onClick=onBack){Icon(Icons.Default.ArrowBack,"Back")}},
-            actions={Icon(Icons.Default.Bluetooth,"Bluetooth",tint=if(connected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)})
+    var showSettings by remember { mutableStateOf(false) }
+    Scaffold(topBar = {
+        TopAppBar(
+            title = { Text("Scale") },
+            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Back") } },
+            actions = { IconButton(onClick = { showSettings = true }) { Icon(Icons.Default.Settings, "Scale settings") } }
+        )
     }) { pad ->
-        Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(18.dp),
-            horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(14.dp)) {
-            Text(name.uppercase(),style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold)
-            Text(when { connected && hasMeasurement -> "Connected · receiving weight"; connected -> "Connected · waiting for weight"; connecting -> "Connecting…"; scanning -> "Searching…"; else -> "Not connected" },style=MaterialTheme.typography.titleMedium)
-            Text(status,style=MaterialTheme.typography.bodySmall)
-            Text(
-                when {
-                    Build.VERSION.SDK_INT >= 26 -> "Device discovery is handled by Android’s system Bluetooth picker."
-                    scanning -> "Scanning all Bluetooth LE advertisements (no device or service filters)…"
-                    else -> "Bluetooth LE devices detected: ${found.size}"
-                },
-                style=MaterialTheme.typography.labelSmall,
-                color=MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            if (!scanning && scanDiagnostic != "Not scanned yet") {
-                Text(scanDiagnostic, style=MaterialTheme.typography.labelSmall, color=MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Card(Modifier.fillMaxWidth()) { Column(Modifier.fillMaxWidth().padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-                Text("LIVE WEIGHT",style=MaterialTheme.typography.labelMedium)
-                if (overloaded) {
-                    Text("OVERLOAD", style=MaterialTheme.typography.headlineLarge, color=MaterialTheme.colorScheme.error)
-                } else {
-                    Text("%.1f g".format(weight),style=MaterialTheme.typography.displayLarge,fontWeight=FontWeight.Light)
+        Column(
+            Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            Text(name, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Column(Modifier.fillMaxWidth().padding(vertical = 30.dp, horizontal = 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("LIVE WEIGHT", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (overloaded) "OVERLOAD" else "%.1f".format(weight),
+                        style = MaterialTheme.typography.displayLarge, fontWeight = FontWeight.Light,
+                        color = if (overloaded) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+                    if (!overloaded) Text("g", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(8.dp))
+                    Text("%.1f g/s".format(flowRate), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Medium)
+                    Text(if (standardScale) "ESTIMATED FLOW RATE" else "FLOW RATE",
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (standardScale) Text("Estimated from measurement updates", style = MaterialTheme.typography.labelSmall)
                 }
-                Spacer(Modifier.height(8.dp))
-                Text(if (standardScale) "ESTIMATED FLOW RATE" else "FLOW RATE",style=MaterialTheme.typography.labelMedium)
-                Text("%.1f g/s".format(flowRate),style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Medium)
-                if (standardScale) Text("Estimated from measurement updates", style=MaterialTheme.typography.labelSmall, color=MaterialTheme.colorScheme.onSurfaceVariant)
-                if(battery>=0) Text("Battery $battery%")
-            } }
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                Button(onClick={if (send(0x0D)) { flowRate=0.0; previousSample=null }},enabled=connected && !standardScale,modifier=Modifier.weight(1f)){Text("Tare")}
-                OutlinedButton(onClick={scan()},enabled=!connecting && !connected,modifier=Modifier.weight(1f)){Icon(Icons.Default.BluetoothSearching,null);Text("Connect")}
+            }
+            if (battery >= 0) Text("Battery " + battery + "%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("BREW TIMER", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("%d:%02d".format(seconds / 60, seconds % 60), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Light)
+                    Button(onClick = {
+                        val accepted = !connected || standardScale || send(0x02, byteArrayOf(if (running) 2 else 1))
+                        if (accepted) running = !running
+                    }, modifier = Modifier.fillMaxWidth().height(60.dp), enabled = connected || !connecting) {
+                        Text(if (running) "STOP TIMER" else "START TIMER", style = MaterialTheme.typography.titleMedium)
+                    }
+                    TextButton(onClick = {
+                        val accepted = !connected || standardScale || send(0x02, byteArrayOf(3))
+                        if (accepted) { seconds = 0; running = false; flowRate = 0.0; previousSample = null }
+                    }) { Text("Reset timer") }
+                }
+            }
+            Button(onClick = { if (send(0x0D)) { flowRate = 0.0; previousSample = null } },
+                enabled = connected && !standardScale, modifier = Modifier.fillMaxWidth().height(68.dp),
+                shape = MaterialTheme.shapes.large) {
+                Icon(Icons.Default.Scale, contentDescription = null)
+                Spacer(Modifier.width(10.dp))
+                Text("TARE", style = MaterialTheme.typography.titleLarge)
+            }
+            if (!connected || connecting || scanning) {
+                OutlinedButton(onClick = { scan() }, enabled = !connecting && !connected && !scanning, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.BluetoothSearching, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (scanning) "Searching for scale…" else if (connecting) "Connecting…" else "Connect scale")
+                }
+                if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!scanning && scanDiagnostic != "Not scanned yet" && found.isEmpty()) Text(scanDiagnostic, style = MaterialTheme.typography.labelSmall)
+                found.forEach { result ->
+                    val device = result.device
+                    val deviceName = device.name ?: result.scanRecord?.deviceName ?: "Bluetooth device"
+                    OutlinedButton(onClick = {
+                        runCatching { adapter?.bluetoothLeScanner?.stopScan(scanCb) }
+                        scanning = false
+                        connect(device)
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Text(deviceName)
+                            Text("Signal " + result.rssi + " dBm", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
             }
             if (connected || connecting) {
-                OutlinedButton(onClick={
+                OutlinedButton(onClick = {
                     pendingBondDevice = null
                     userRequestedDisconnect = true
                     autoReconnectActive = false
@@ -782,10 +822,31 @@ fun ScaleScreen(onBack: () -> Unit) {
                     runCatching { gatt?.disconnect(); gatt?.close() }
                     gatt = null; writer = null; connected = false; connecting = false
                     status = "Disconnected from scale."
-                }, modifier=Modifier.fillMaxWidth()) { Text("Disconnect") }
+                }, modifier = Modifier.fillMaxWidth()) { Text("Disconnect") }
             }
-            if (prefs.contains("last_address")) {
-                TextButton(onClick={
+            Text("Captured brew weights", style = MaterialTheme.typography.titleSmall)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { dose = weight; prefs.edit().putFloat("captured_dose", weight.toFloat()).apply() },
+                    enabled = connected && hasMeasurement && !overloaded, modifier = Modifier.weight(1f)) { Text("Capture dose") }
+                OutlinedButton(onClick = { yieldWeight = weight; prefs.edit().putFloat("captured_yield", weight.toFloat()).apply() },
+                    enabled = connected && hasMeasurement && !overloaded, modifier = Modifier.weight(1f)) { Text("Capture yield") }
+            }
+            if (dose != null || yieldWeight != null) {
+                Text("Dose: " + (dose?.let { "%.1f g".format(it) } ?: "—") + "   Yield: " +
+                    (yieldWeight?.let { "%.1f g".format(it) } ?: "—"), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+    if (showSettings) {
+        AlertDialog(onDismissRequest = { showSettings = false }, title = { Text("Scale settings") },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Scale: " + name)
+                Text(if (connected) "Connected" else if (connecting) "Connecting…" else "Not connected")
+                if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall)
+            } },
+            confirmButton = { TextButton(onClick = { showSettings = false }) { Text("Done") } },
+            dismissButton = {
+                if (prefs.contains("last_address")) TextButton(onClick = {
                     pendingBondDevice = null
                     userRequestedDisconnect = true
                     autoReconnectActive = false
@@ -794,45 +855,13 @@ fun ScaleScreen(onBack: () -> Unit) {
                     runCatching { gatt?.disconnect(); gatt?.close() }
                     gatt = null; writer = null; connected = false; connecting = false
                     val associationId = prefs.getInt("last_association_id", -1)
-                    if (associationId >= 0 && Build.VERSION.SDK_INT >= 33) {
-                        runCatching { companionManager.disassociate(associationId) }
-                    } else {
-                        prefs.getString("last_address", null)?.let { oldAddress ->
-                            runCatching { companionManager.disassociate(oldAddress) }
-                        }
-                    }
+                    if (associationId >= 0 && Build.VERSION.SDK_INT >= 33) runCatching { companionManager.disassociate(associationId) }
+                    else prefs.getString("last_address", null)?.let { oldAddress -> runCatching { companionManager.disassociate(oldAddress) } }
                     prefs.edit().remove("last_address").remove("last_name").remove("last_association_id").apply()
                     name = "Bluetooth scale"
                     status = "Saved scale forgotten."
-                }) { Text("Forget saved scale") }
-            }
-            found.forEach { result ->
-                val device = result.device
-                val deviceName = device.name ?: result.scanRecord?.deviceName ?: "Unnamed BLE device"
-                OutlinedButton(
-                    onClick = { adapter?.bluetoothLeScanner?.stopScan(scanCb); scanning = false; connect(device) },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(Modifier.fillMaxWidth()) {
-                        Text(deviceName)
-                        Text("${device.address} • RSSI ${result.rssi} dBm", style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-            }
-            Card(Modifier.fillMaxWidth()) { Column(Modifier.fillMaxWidth().padding(18.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-                Text("BREW TIMER",style=MaterialTheme.typography.labelMedium)
-                Text("%d:%02d".format(seconds/60,seconds%60),style=MaterialTheme.typography.headlineLarge)
-                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    Button(onClick={val accepted = !connected || standardScale || send(0x02,byteArrayOf(if(running) 2 else 1)); if (accepted) running=!running}){Text(if(running)"Pause" else "Start")}
-                    OutlinedButton(onClick={val accepted = !connected || standardScale || send(0x02,byteArrayOf(3)); if (accepted) { seconds=0; running=false; flowRate=0.0; previousSample=null }}){Text("Reset")}
-                }
-            } }
-            Text("Capture weight",style=MaterialTheme.typography.titleMedium)
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick={dose=weight;prefs.edit().putFloat("captured_dose",weight.toFloat()).apply()},enabled=connected && hasMeasurement && !overloaded,modifier=Modifier.weight(1f)){Text("Capture dose")}
-                OutlinedButton(onClick={yieldWeight=weight;prefs.edit().putFloat("captured_yield",weight.toFloat()).apply()},enabled=connected && hasMeasurement && !overloaded,modifier=Modifier.weight(1f)){Text("Capture yield")}
-            }
-            if(dose!=null || yieldWeight!=null) Text("Dose: ${dose?.let{"%.1f g".format(it)} ?: "—"}   Yield:  ${yieldWeight?.let{"%.1f g".format(it)} ?: "—"}")
-        }
+                    showSettings = false
+                }) { Text("Forget scale") }
+            })
     }
 }
