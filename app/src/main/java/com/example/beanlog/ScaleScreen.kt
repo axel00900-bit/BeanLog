@@ -327,6 +327,16 @@ fun ScaleScreen(onBack: () -> Unit) {
     DisposableEffect(context) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
+                if (intent?.action == BluetoothAdapter.ACTION_STATE_CHANGED) {
+                    val adapterState = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+                    if (adapterState == BluetoothAdapter.STATE_OFF) {
+                        pendingBondDevice = null
+                        runCatching { gatt?.disconnect(); gatt?.close() }
+                        gatt = null; writer = null; connected = false; connecting = false
+                        status = "Bluetooth was turned off. Turn it back on and reconnect."
+                    }
+                    return
+                }
                 if (intent?.action != BluetoothDevice.ACTION_BOND_STATE_CHANGED) return
                 val bonded = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
                     else @Suppress("DEPRECATION") intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
@@ -337,7 +347,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                 }
             }
         }
-        val filter = IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+        val filter = IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED).apply { addAction(BluetoothAdapter.ACTION_STATE_CHANGED) }
         if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
         else @Suppress("DEPRECATION") context.registerReceiver(receiver, filter)
         onDispose { runCatching { context.unregisterReceiver(receiver) } }
@@ -546,6 +556,20 @@ fun ScaleScreen(onBack: () -> Unit) {
         }
     }
     LaunchedEffect(running, connected, standardScale) { while(running) { delay(1000); if (!connected || standardScale) seconds++ } }
+    LaunchedEffect(gatt, connecting) {
+        val activeGatt = gatt
+        if (activeGatt != null && connecting) {
+            delay(20_000)
+            if (gatt === activeGatt && connecting) {
+                connected = false
+                connecting = false
+                writer = null
+                status = "Bluetooth connection setup timed out. Wake the scale and try again."
+                runCatching { activeGatt.disconnect(); activeGatt.close() }
+                gatt = null
+            }
+        }
+    }
     LaunchedEffect(scanning) {
         if (scanning) {
             delay(15000)
