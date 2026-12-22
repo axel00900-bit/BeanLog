@@ -484,7 +484,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                     CompanionDeviceManager.EXTRA_ASSOCIATION,
                     AssociationInfo::class.java
                 )
-                if (association != null) {
+                if (association?.deviceMacAddress != null) {
                     connectAssociatedDevice(association)
                 } else {
                     @Suppress("DEPRECATION")
