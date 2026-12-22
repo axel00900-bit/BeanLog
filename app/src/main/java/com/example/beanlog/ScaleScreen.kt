@@ -47,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val DOT_SERVICE = ScaleProtocols.TIMEMORE_SERVICE
 private val DOT_NOTIFY = ScaleProtocols.TIMEMORE_NOTIFY
@@ -80,6 +81,7 @@ fun ScaleScreen(onBack: () -> Unit) {
     var previousSample by remember { mutableStateOf<Pair<Long, Double>?>(null) }
     var seconds by remember { mutableIntStateOf(0) }
     var running by remember { mutableStateOf(false) }
+    var autoTimerSuppressed by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Connect your Bluetooth scale.") }
     var name by remember { mutableStateOf(prefs.getString("last_name", "Bluetooth scale") ?: "Bluetooth scale") }
     var battery by remember { mutableIntStateOf(-1) }
@@ -89,6 +91,12 @@ fun ScaleScreen(onBack: () -> Unit) {
     var scanDiagnostic by remember { mutableStateOf("Not scanned yet") }
     var gatt by remember { mutableStateOf<BluetoothGatt?>(null) }
     var writer by remember { mutableStateOf<BluetoothGattCharacteristic?>(null) }
+    data class PendingScaleWrite(val bytes: ByteArray, val writeType: Int, val expectsCallback: Boolean)
+    val pendingScaleWrites = remember { mutableStateListOf<PendingScaleWrite>() }
+    var scaleWriteInFlight by remember { mutableStateOf(false) }
+    var scaleWriteAwaitingCallback by remember { mutableStateOf(false) }
+    var scaleWriteGeneration by remember { mutableIntStateOf(0) }
+    val scaleCoroutineScope = rememberCoroutineScope()
     var dose by remember { mutableStateOf<Double?>(prefs.getFloat("captured_dose", Float.NaN).takeIf { it.isFinite() }?.toDouble()) }
     var yieldWeight by remember { mutableStateOf<Double?>(prefs.getFloat("captured_yield", Float.NaN).takeIf { it.isFinite() }?.toDouble()) }
     // Scale preferences are persisted independently from BeanLog brew records.
@@ -112,17 +120,17 @@ fun ScaleScreen(onBack: () -> Unit) {
     var autoReconnect by remember { mutableStateOf(prefs.getBoolean("auto_reconnect", true)) }
     var scaleModel by remember { mutableStateOf(prefs.getString("scale_model", "Automatic") ?: "Automatic") }
     var weightUnit by remember { mutableStateOf(prefs.getString("weight_unit", "g") ?: "g") }
-    var cupNameInput by remember { mutableStateOf("") }
-    var cupWeightInput by remember { mutableStateOf("") }
-    var cupProfiles by remember { mutableStateOf(prefs.getStringSet("cup_profiles", emptySet())?.toSet() ?: emptySet()) }
-    var selectedCup by remember { mutableStateOf(prefs.getString("selected_cup", "") ?: "") }
+    var cupWeightInput by remember {
+        val legacyWeight = prefs.getStringSet("cup_profiles", emptySet())?.firstOrNull()?.substringAfter("|")?.toFloatOrNull() ?: 0f
+        mutableStateOf(prefs.getFloat("cup_weight", legacyWeight).toString())
+    }
+    var cupCompensationEnabled by remember { mutableStateOf(prefs.getBoolean("cup_compensation_enabled", false)) }
     var savedScales by remember { mutableStateOf(prefs.getStringSet("saved_scales", emptySet())?.toSet() ?: emptySet()) }
     val flowHistory = remember { mutableStateListOf<Float>() }
     var targetAlerted by remember { mutableStateOf(false) }
     var preTargetAlerted by remember { mutableStateOf(false) }
-    val selectedCupGrams = cupProfiles.firstOrNull { it.substringBefore("|") == selectedCup }
-        ?.substringAfter("|")?.toDoubleOrNull() ?: 0.0
-    val netWeight = (weight - selectedCupGrams).coerceAtLeast(0.0)
+    val cupWeightGrams = cupWeightInput.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+    val netWeight = weight - if (cupCompensationEnabled) cupWeightGrams else 0.0
     val displayWeight = if (weightUnit == "oz") netWeight / 28.349523125 else netWeight
     val displayTargetWeight = if (weightUnit == "oz") targetWeight / 28.349523125f else targetWeight
     fun saveScalePreference(key: String, value: Any) {
@@ -146,35 +154,59 @@ fun ScaleScreen(onBack: () -> Unit) {
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         status = if (it.values.all { ok -> ok }) "Permission granted. Tap Connect again." else "Bluetooth permission is required."
     }
+    fun processScaleWriteQueue() {
+        if (scaleWriteInFlight || pendingScaleWrites.isEmpty()) return
+        val g = gatt ?: return
+        val ch = writer ?: return
+        val next = pendingScaleWrites.removeAt(0)
+        val accepted = if (Build.VERSION.SDK_INT >= 33) {
+            g.writeCharacteristic(ch, next.bytes, next.writeType) == BluetoothStatusCodes.SUCCESS
+        } else {
+            ch.value = next.bytes
+            ch.writeType = next.writeType
+            g.writeCharacteristic(ch)
+        }
+        if (!accepted) {
+            status = "Android rejected a queued scale operation. Retrying the next operation."
+            processScaleWriteQueue()
+            return
+        }
+        scaleWriteInFlight = true
+        scaleWriteAwaitingCallback = next.expectsCallback
+        if (!next.expectsCallback) {
+            val generation = ++scaleWriteGeneration
+            scaleCoroutineScope.launch {
+                delay(120)
+                if (generation == scaleWriteGeneration && scaleWriteInFlight && !scaleWriteAwaitingCallback) {
+                    scaleWriteInFlight = false
+                    processScaleWriteQueue()
+                }
+            }
+        }
+    }
+    fun enqueueScaleWrite(bytes: ByteArray): Boolean {
+        val ch = writer ?: run { status = "Scale control channel is not ready."; return false }
+        val supportsResponse = (ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE) != 0
+        val supportsNoResponse = (ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
+        if (!supportsResponse && !supportsNoResponse) {
+            status = "This scale does not support Bluetooth writes."
+            return false
+        }
+        val writeType = if (supportsResponse) BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+            else BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+        pendingScaleWrites.add(PendingScaleWrite(bytes, writeType, supportsResponse))
+        processScaleWriteQueue()
+        return true
+    }
     fun makeFrame(cmd: Int, payload: ByteArray = byteArrayOf()): ByteArray =
         ScaleProtocols.encodeTimemoreCommand(cmd, payload)
     fun send(cmd: Int, payload: ByteArray = byteArrayOf()): Boolean {
-        val g = gatt ?: run { status = "Scale is not connected."; return false }
-        val ch = writer ?: run { status = "Scale control channel is not ready."; return false }
-        val bytes = makeFrame(cmd,payload)
-        val writeType = if ((ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0)
-            BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-        val accepted = if (Build.VERSION.SDK_INT >= 33) {
-            g.writeCharacteristic(ch,bytes,writeType) == BluetoothStatusCodes.SUCCESS
-        } else {
-            ch.value=bytes; ch.writeType=writeType; g.writeCharacteristic(ch)
-        }
-        if (!accepted) status = "Android rejected the scale command. Please retry."
-        return accepted
+        if (gatt == null) { status = "Scale is not connected."; return false }
+        return enqueueScaleWrite(makeFrame(cmd, payload))
     }
     fun sendRead(cmd: Int): Boolean {
-        val g = gatt ?: return false
-        val ch = writer ?: return false
-        val bytes = ScaleProtocols.encodeTimemoreRead(cmd)
-        val accepted = if (Build.VERSION.SDK_INT >= 33) {
-            g.writeCharacteristic(ch, bytes, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) == BluetoothStatusCodes.SUCCESS
-        } else {
-            ch.value = bytes
-            ch.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-            g.writeCharacteristic(ch)
-        }
-        if (!accepted) status = "Android rejected a scale status request."
-        return accepted
+        if (gatt == null) { status = "Scale is not connected."; return false }
+        return enqueueScaleWrite(ScaleProtocols.encodeTimemoreRead(cmd))
     }
     fun startGattConnection(device: BluetoothDevice) {
         connecting = true
