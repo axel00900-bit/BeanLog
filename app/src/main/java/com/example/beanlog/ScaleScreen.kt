@@ -1207,43 +1207,42 @@ fun ScaleScreen(onBack: () -> Unit) {
                         }
                     }
                     HorizontalDivider()
-                    Text("DOSING CUPS", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                    Text("Save a cup by placing it on the connected scale and capturing its weight, or enter the weight manually. The selected cup is subtracted from the live weight.")
-                    OutlinedTextField(cupNameInput, { cupNameInput = it }, label = { Text("Cup name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(cupWeightInput, { cupWeightInput = it }, label = { Text("Cup weight (g)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = {
-                            if (cupNameInput.isNotBlank() && connected && hasMeasurement) {
-                                cupWeightInput = weight.toString()
+                    Text("DOSING CUP", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Text("Save one dosing cup weight. When compensation is enabled, the scale shows the negative cup weight before the cup is placed, zero with the cup on the scale, and net coffee weight after dosing.")
+                    OutlinedTextField(
+                        value = cupWeightInput,
+                        onValueChange = { value ->
+                            cupWeightInput = value
+                            value.toFloatOrNull()?.takeIf { it >= 0f }?.let {
+                                prefs.edit().putFloat("cup_weight", it).apply()
                             }
-                        }, enabled = connected && hasMeasurement, modifier = Modifier.weight(1f)) { Text("Capture weight") }
-                        Button(onClick = {
-                            val grams = cupWeightInput.toDoubleOrNull()
-                            if (cupNameInput.isNotBlank() && grams != null && grams >= 0.0) {
-                                val entry = cupNameInput.trim() + "|" + grams
-                                cupProfiles = cupProfiles + entry
-                                prefs.edit().putStringSet("cup_profiles", cupProfiles).apply()
-                                cupNameInput = ""; cupWeightInput = ""
-                            }
-                        }, modifier = Modifier.weight(1f)) { Text("Save cup") }
+                            if (value.isBlank()) prefs.edit().putFloat("cup_weight", 0f).apply()
+                        },
+                        label = { Text("Dosing cup weight (g)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            cupWeightInput = "%.1f".format(weight)
+                            prefs.edit().putFloat("cup_weight", weight.toFloat()).apply()
+                        },
+                        enabled = connected && hasMeasurement && !overloaded,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Capture cup weight from scale") }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Automatically compensate for this cup", Modifier.weight(1f))
+                        Switch(cupCompensationEnabled, {
+                            cupCompensationEnabled = it
+                            saveScalePreference("cup_compensation_enabled", it)
+                        })
                     }
-                    cupProfiles.forEach { cup ->
-                        val cupName = cup.substringBefore("|")
-                        val grams = cup.substringAfter("|").toDoubleOrNull() ?: 0.0
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(selectedCup == cupName, {
-                                selectedCup = cupName
-                                prefs.edit().putString("selected_cup", cupName).apply()
-                            })
-                            Column(Modifier.weight(1f)) { Text(cupName); Text("%.1f g".format(grams), style = MaterialTheme.typography.labelSmall) }
-                            TextButton(onClick = {
-                                cupProfiles = cupProfiles - cup
-                                prefs.edit().putStringSet("cup_profiles", cupProfiles).apply()
-                                if (selectedCup == cupName) { selectedCup = ""; prefs.edit().remove("selected_cup").apply() }
-                            }) { Text("Delete") }
-                        }
-                    }
-                    if (selectedCup.isNotBlank()) Text("Active cup: $selectedCup (tare subtraction applied to displayed and captured weights)")
+                    Text(
+                        "Saved cup: %.1f g".format(cupWeightGrams) +
+                            if (cupCompensationEnabled) " · compensation on" else " · compensation off",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
