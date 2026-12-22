@@ -227,32 +227,59 @@ fun ScaleScreen(onBack: () -> Unit) {
     val companionManager = remember {
         context.getSystemService(Context.COMPANION_DEVICE_SERVICE) as CompanionDeviceManager
     }
+    var associationHandoffAddress by remember { mutableStateOf<String?>(null) }
+    fun connectAssociatedDevice(info: AssociationInfo) {
+        val address = info.deviceMacAddress?.toString()
+        if (address.isNullOrBlank()) {
+            status = "Android selected the device but did not return its Bluetooth address."
+            return
+        }
+        if (associationHandoffAddress == address) return
+        associationHandoffAddress = address
+        runCatching { adapter?.getRemoteDevice(address) }
+            .onSuccess { device ->
+                if (device != null) {
+                    status = "Android selected the scale. Connecting…"
+                    connect(device)
+                } else {
+                    status = "Android selected the scale, but BeanLog could not access it."
+                }
+            }
+            .onFailure { error ->
+                status = "Selected device address could not be opened: " + (error.message ?: "Bluetooth error")
+            }
+    }
     val devicePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
-        if (Build.VERSION.SDK_INT >= 33) {
-            // Android 13+ delivers the selected device through onAssociationCreated().
-            // The picker activity result itself does not reliably include EXTRA_DEVICE.
-            status = if (result.resultCode == android.app.Activity.RESULT_OK) {
-                "Android accepted the selection. Waiting for the device handoff…"
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            if (Build.VERSION.SDK_INT >= 33) {
+                val association = result.data?.getParcelableExtra(
+                    CompanionDeviceManager.EXTRA_ASSOCIATION,
+                    AssociationInfo::class.java
+                )
+                if (association != null) {
+                    connectAssociatedDevice(association)
+                } else {
+                    status = "Android approved the device, but did not return its association details."
+                }
             } else {
-                "Bluetooth device selection cancelled. Tap Connect when you're ready."
-            }
-        } else if (result.resultCode == android.app.Activity.RESULT_OK) {
-            @Suppress("DEPRECATION")
-            val selectedDevice: BluetoothDevice? =
-                result.data?.getParcelableExtra(CompanionDeviceManager.EXTRA_DEVICE)
-            if (selectedDevice != null) {
-                status = "Android selected ${selectedDevice.name ?: "Bluetooth device"}. Connecting…"
-                connect(selectedDevice)
-            } else {
-                status = "Android's picker closed without returning a device. Please select the scale again."
+                @Suppress("DEPRECATION")
+                val selectedDevice: BluetoothDevice? =
+                    result.data?.getParcelableExtra(CompanionDeviceManager.EXTRA_DEVICE)
+                if (selectedDevice != null) {
+                    status = "Android selected ${selectedDevice.name ?: "Bluetooth device"}. Connecting…"
+                    connect(selectedDevice)
+                } else {
+                    status = "Android's picker closed without returning a device. Please select the scale again."
+                }
             }
         } else {
             status = "Bluetooth device selection cancelled. Tap Connect when you're ready."
         }
     }
     fun openAndroidDevicePicker() {
+        associationHandoffAddress = null
         status = "Opening Android Bluetooth device picker…"
         val request = AssociationRequest.Builder()
             .addDeviceFilter(BluetoothLeDeviceFilter.Builder().build())
@@ -267,25 +294,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                     }
                 }
                 override fun onAssociationCreated(associationInfo: AssociationInfo) {
-                    mainHandler.post {
-                        val address = associationInfo.deviceMacAddress?.toString()
-                        if (address.isNullOrBlank()) {
-                            status = "Android selected the device but did not provide its Bluetooth address."
-                        } else {
-                            runCatching { adapter?.getRemoteDevice(address) }
-                                .onSuccess { device ->
-                                    if (device != null) {
-                                        status = "Android selected the scale. Connecting…"
-                                        connect(device)
-                                    } else {
-                                        status = "Android selected the scale, but BeanLog could not access it."
-                                    }
-                                }
-                                .onFailure { error ->
-                                    status = "Selected device address could not be opened: " + (error.message ?: "Bluetooth error")
-                                }
-                        }
-                    }
+                    mainHandler.post { connectAssociatedDevice(associationInfo) }
                 }
                 override fun onDeviceFound(chooserLauncher: android.content.IntentSender) {
                     mainHandler.post {
