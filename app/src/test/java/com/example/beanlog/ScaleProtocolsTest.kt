@@ -47,8 +47,10 @@ class ScaleProtocolsTest {
         val decoder = ScaleProtocols.TimemoreDecoder()
         val timer = timemoreFrame(0x02, 0x02, byteArrayOf(1))
         val battery = timemoreFrame(0x02, 0x05, byteArrayOf(3, 100))
+        val ack = timemoreFrame(0x03, 0x06, byteArrayOf(1))
         assertEquals(listOf(ScaleProtocols.TimemoreEvent.TimerState(1)), decoder.accept(timer))
         assertEquals(listOf(ScaleProtocols.TimemoreEvent.Battery(100)), decoder.accept(battery))
+        assertEquals(listOf(ScaleProtocols.TimemoreEvent.CommandResult(0x06, true)), decoder.accept(ack))
     }
 
     @Test
