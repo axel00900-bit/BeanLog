@@ -6,21 +6,39 @@ import java.util.zip.ZipOutputStream
 
 /** Portable Office Open XML workbook with one worksheet per record type. */
 object BeanLogExcelExport {
+    internal data class ExportSheet(val name: String, val rows: List<List<Any?>>)
+
     suspend fun write(dao: BeanDao, output: OutputStream) {
         val beans = dao.allBeans()
         val bags = dao.allBags()
         val shots = dao.allShots()
         val sheets = listOf(
-            "Beans" to (listOf(listOf("Bean ID", "Roastery", "Roastery country", "Coffee name", "Flavour notes", "Roast level", "Cupping score", "Origin", "Farm", "Region", "Variety", "Processing", "Liked", "Recommended dose (g)", "Recommended yield (g)", "Recommended brew time (sec)")) + beans.map { b ->
-                listOf(b.id, b.roastery, b.roasteryCountry, b.name, b.flavourNotes, b.roastLevel, b.cuppingScore, b.origin, b.farm, b.region, b.variety, b.processing, b.liked, b.coffeeInG, b.coffeeOutG, b.brewTimeSec).map { it?.toString().orEmpty() }
+            ExportSheet("Beans", listOf(
+                listOf("Bean ID", "Roastery", "Roastery country", "Coffee name", "Flavour notes", "Roast level", "Cupping score", "Origin", "Farm", "Region", "Variety", "Processing", "Liked", "Recommended dose (g)", "Recommended yield (g)", "Recommended brew time (sec)")
+            ) + beans.map { b ->
+                listOf(b.id, b.roastery, b.roasteryCountry, b.name, b.flavourNotes, b.roastLevel, b.cuppingScore, b.origin, b.farm, b.region, b.variety, b.processing, b.liked, b.coffeeInG, b.coffeeOutG, b.brewTimeSec)
             }),
-            "Bags" to (listOf(listOf("Bag ID", "Bean ID", "Roast date", "Original weight (g)", "Remaining weight (g)", "Price", "Currency", "Lot number", "Finished", "Recommended grind setting", "Liked", "Last brew timestamp (ms)")) + bags.map { b ->
-                listOf(b.id, b.beanId, b.roastDate, b.weightG, b.remainingWeightG, b.price, b.currency, b.lotNumber, b.isFinished, b.recommendedGrindSetting, b.liked, b.lastBrewAtMillis).map { it?.toString().orEmpty() }
+            ExportSheet("Bags", listOf(
+                listOf("Bag ID", "Bean ID", "Roast date", "Original weight (g)", "Remaining weight (g)", "Price", "Currency", "Lot number", "Finished", "Recommended grind setting", "Liked", "Last brew timestamp (ms)")
+            ) + bags.map { b ->
+                listOf(b.id, b.beanId, b.roastDate, b.weightG, b.remainingWeightG, b.price, b.currency, b.lotNumber, b.isFinished, b.recommendedGrindSetting, b.liked, b.lastBrewAtMillis)
             }),
-            "Brews" to (listOf(listOf("Brew ID", "Bag ID", "Dose (g)", "Yield (g)", "Time (sec)", "Grind setting", "Liked", "Brew timestamp (ms)", "Notes")) + shots.map { s ->
-                listOf(s.id, s.bagId, s.groundCoffeeG, s.yieldG, s.timeSec, s.grindSetting, s.liked, s.pulledAtMillis, s.note).map { it?.toString().orEmpty() }
+            ExportSheet("Brews", listOf(
+                listOf("Brew ID", "Bag ID", "Dose (g)", "Yield (g)", "Time (sec)", "Grind setting", "Liked", "Brew timestamp (ms)", "Notes")
+            ) + shots.map { s ->
+                listOf(s.id, s.bagId, s.groundCoffeeG, s.yieldG, s.timeSec, s.grindSetting, s.liked, s.pulledAtMillis, s.note)
             })
         )
+        writeWorkbook(sheets, output)
+    }
+
+    /** Kept separate so the generated OOXML can be tested without a database. */
+    internal fun writeWorkbook(sheets: List<ExportSheet>, output: OutputStream) {
+        require(sheets.isNotEmpty()) { "A workbook must contain at least one worksheet." }
+        require(sheets.map { it.name }.distinct().size == sheets.size) { "Worksheet names must be unique." }
+        require(sheets.all { it.name.isNotBlank() && it.name.length <= 31 && it.name.none { c -> c in "[]:*?\\\\/" } }) {
+            "Worksheet names must follow Excel naming rules."
+        }
 
         ZipOutputStream(output.buffered()).use { zip ->
             fun entry(name: String, value: String) {
@@ -40,17 +58,29 @@ object BeanLogExcelExport {
 </Relationships>""")
             entry("xl/workbook.xml", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-<sheets>""" + sheets.mapIndexed { i, p -> "<sheet name=\"" + xml(p.first) + "\" sheetId=\"" + (i + 1) + "\" r:id=\"rId" + (i + 1) + "\"/>" }.joinToString("") + "</sheets></workbook>")
+<sheets>""" + sheets.mapIndexed { i, sheet -> "<sheet name=\"" + xml(sheet.name) + "\" sheetId=\"" + (i + 1) + "\" r:id=\"rId" + (i + 1) + "\"/>" }.joinToString("") + "</sheets></workbook>")
             entry("xl/_rels/workbook.xml.rels", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
 """ + sheets.indices.joinToString("") { i -> "<Relationship Id=\"rId" + (i + 1) + "\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet" + (i + 1) + ".xml\"/>" } + "</Relationships>")
-            sheets.forEachIndexed { index, pair ->
+            sheets.forEachIndexed { index, sheet ->
                 val xmlSheet = StringBuilder("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>""")
-                pair.second.forEachIndexed { rowIndex, row ->
-                    xmlSheet.append("<row r=\"" + (rowIndex + 1) + "\">")
+                sheet.rows.forEachIndexed { rowIndex, row ->
+                    xmlSheet.append("<row r=\"").append(rowIndex + 1).append("\">")
                     row.forEachIndexed { colIndex, value ->
                         val ref = columnName(colIndex + 1) + (rowIndex + 1)
-                        xmlSheet.append("<c r=\"" + ref + "\" t=\"inlineStr\"><is><t xml:space=\"preserve\">" + xml(value) + "</t></is></c>")
+                        when (value) {
+                            null -> Unit
+                            is Boolean -> xmlSheet.append("<c r=\"").append(ref).append("\" t=\"b\"><v>").append(if (value) 1 else 0).append("</v></c>")
+                            is Number -> {
+                                val numeric = value.toString()
+                                if (numeric.toDoubleOrNull()?.isFinite() == true) {
+                                    xmlSheet.append("<c r=\"").append(ref).append("\"><v>").append(numeric).append("</v></c>")
+                                } else {
+                                    xmlSheet.append(inlineStringCell(ref, numeric))
+                                }
+                            }
+                            else -> xmlSheet.append(inlineStringCell(ref, value.toString()))
+                        }
                     }
                     xmlSheet.append("</row>")
                 }
@@ -60,8 +90,11 @@ object BeanLogExcelExport {
         }
     }
 
+    private fun inlineStringCell(ref: String, value: String) =
+        "<c r=\"" + ref + "\" t=\"inlineStr\"><is><t xml:space=\"preserve\">" + xml(value) + "</t></is></c>"
+
     private fun xml(value: String): String = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;")
-        .filter { it == '\t' || it == '\n' || it == '\r' || it >= ' ' }
+        .filter { it == '\\t' || it == '\\n' || it == '\\r' || it >= ' ' }
 
     private fun columnName(number: Int): String {
         var n = number
