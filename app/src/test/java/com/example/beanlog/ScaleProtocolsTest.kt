@@ -37,6 +37,21 @@ class ScaleProtocolsTest {
     }
 
     @Test
+    fun encodesTimerReadRequest() {
+        val expected = byteArrayOf(0xA5.toByte(), 0x5A, 0x02, 0x02, 0, 0, 0x9B.toByte(), 0xE0.toByte())
+        assertEquals(expected.toList(), ScaleProtocols.encodeTimemoreRead(0x02).toList())
+    }
+
+    @Test
+    fun decodesTimerAndBatteryReadResponses() {
+        val decoder = ScaleProtocols.TimemoreDecoder()
+        val timer = timemoreFrame(0x02, 0x02, byteArrayOf(1))
+        val battery = timemoreFrame(0x02, 0x05, byteArrayOf(3, 100))
+        assertEquals(listOf(ScaleProtocols.TimemoreEvent.TimerState(1)), decoder.accept(timer))
+        assertEquals(listOf(ScaleProtocols.TimemoreEvent.Battery(100)), decoder.accept(battery))
+    }
+
+    @Test
     fun timemoreDecoderHandlesFragmentedFrames() {
         val decoder = ScaleProtocols.TimemoreDecoder()
         val frame = timemoreWeightFrame(1234, 56, 42)
@@ -78,6 +93,12 @@ class ScaleProtocolsTest {
             (seconds shr 8).toByte(), seconds.toByte(),
             if (overloaded) 1 else 0
         )
-        return byteArrayOf(0xA5.toByte(), 0x5A, 0x01, 0x01, 0, 9) + payload + byteArrayOf(0, 0)
+        return timemoreFrame(0x01, 0x01, payload)
     }
+
+    private fun timemoreFrame(opcode: Int, command: Int, payload: ByteArray): ByteArray =
+        byteArrayOf(
+            0xA5.toByte(), 0x5A, opcode.toByte(), command.toByte(),
+            (payload.size shr 8).toByte(), payload.size.toByte()
+        ) + payload + byteArrayOf(0, 0)
 }
