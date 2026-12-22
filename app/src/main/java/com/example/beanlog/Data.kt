@@ -269,13 +269,20 @@ abstract class AppDb : RoomDatabase() {
             }
         }
 
+        private fun builder(c: Context, databaseName: String) =
+            Room.databaseBuilder(c.applicationContext, AppDb::class.java, databaseName)
+                .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
+
         fun create(c: Context): AppDb =
             INSTANCE ?: synchronized(this) {
-                INSTANCE ?: Room.databaseBuilder(c.applicationContext, AppDb::class.java, "beans.db")
-                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
+                INSTANCE ?: builder(c, "beans.db")
                     // Never silently erase a user's coffee records when a migration is missing.
                     .build()
                     .also { INSTANCE = it }
             }
+
+        /** Separate database name for migration instrumentation tests. */
+        internal fun createForTest(c: Context, databaseName: String): AppDb =
+            builder(c, databaseName).build()
     }
 }
