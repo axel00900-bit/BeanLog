@@ -57,6 +57,7 @@ fun ScaleScreen(onBack: () -> Unit) {
     val adapter = remember { (context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     var connected by remember { mutableStateOf(false) }
+    var hasMeasurement by remember { mutableStateOf(false) }
     var connecting by remember { mutableStateOf(false) }
     var pendingBondDevice by remember { mutableStateOf<BluetoothDevice?>(null) }
     var standardScale by remember { mutableStateOf(false) }
@@ -116,6 +117,7 @@ fun ScaleScreen(onBack: () -> Unit) {
     fun startGattConnection(device: BluetoothDevice) {
         connecting = true
         connected = false
+        hasMeasurement = false
         writer = null
         previousSample = null
         flowRate = 0.0
@@ -233,8 +235,8 @@ fun ScaleScreen(onBack: () -> Unit) {
                 if (measurement != null) {
                     standardScale = true
                     writer = null
-                    subscribe(g,measurement)
                     status = "Found a standard Bluetooth weight scale. Enabling live readings…"
+                    subscribe(g,measurement)
                     return@post
                 }
                 status = "Connected, but this scale uses an unsupported Bluetooth protocol."
@@ -271,6 +273,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                         when (event) {
                             is ScaleProtocols.TimemoreEvent.Weight -> {
                                 weight = event.grams
+                                hasMeasurement = true
                                 flowRate = event.flowGramsPerSecond.coerceIn(0.0,99.9)
                                 seconds = event.seconds
                             }
@@ -290,6 +293,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                         }
                         previousSample = now to measured
                         weight = measured
+                        hasMeasurement = true
                     }
                 }
             }
@@ -595,7 +599,7 @@ fun ScaleScreen(onBack: () -> Unit) {
         Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(18.dp),
             horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(14.dp)) {
             Text(name.uppercase(),style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold)
-            Text(when { connected -> "Connected"; connecting -> "Connecting…"; scanning -> "Searching…"; else -> "Not connected" },style=MaterialTheme.typography.titleMedium)
+            Text(when { connected && hasMeasurement -> "Connected · receiving weight"; connected -> "Connected · waiting for weight"; connecting -> "Connecting…"; scanning -> "Searching…"; else -> "Not connected" },style=MaterialTheme.typography.titleMedium)
             Text(status,style=MaterialTheme.typography.bodySmall)
             Text(if (scanning) "Scanning all Bluetooth LE advertisements (no device or service filters)…" else "Bluetooth LE devices detected: ${found.size}",
                 style=MaterialTheme.typography.labelSmall, color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -664,8 +668,8 @@ fun ScaleScreen(onBack: () -> Unit) {
             } }
             Text("Capture weight",style=MaterialTheme.typography.titleMedium)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick={dose=weight;prefs.edit().putFloat("captured_dose",weight.toFloat()).apply()},enabled=connected,modifier=Modifier.weight(1f)){Text("Capture dose")}
-                OutlinedButton(onClick={yieldWeight=weight;prefs.edit().putFloat("captured_yield",weight.toFloat()).apply()},enabled=connected,modifier=Modifier.weight(1f)){Text("Capture yield")}
+                OutlinedButton(onClick={dose=weight;prefs.edit().putFloat("captured_dose",weight.toFloat()).apply()},enabled=connected && hasMeasurement,modifier=Modifier.weight(1f)){Text("Capture dose")}
+                OutlinedButton(onClick={yieldWeight=weight;prefs.edit().putFloat("captured_yield",weight.toFloat()).apply()},enabled=connected && hasMeasurement,modifier=Modifier.weight(1f)){Text("Capture yield")}
             }
             if(dose!=null || yieldWeight!=null) Text("Dose: ${dose?.let{"%.1f g".format(it)} ?: "—"}   Yield:  ${yieldWeight?.let{"%.1f g".format(it)} ?: "—"}")
         }
