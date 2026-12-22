@@ -303,6 +303,13 @@ fun ScaleScreen(onBack: () -> Unit) {
                                 running = event.state == 1
                                 if (event.state == 3) seconds = 0
                             }
+                            is ScaleProtocols.TimemoreEvent.CommandResult -> {
+                                if (!event.succeeded) {
+                                    status = "Timemore rejected command 0x${event.command.toString(16).uppercase()}."
+                                } else if (event.command == 0x06) {
+                                    status = "Connected to $name. Scale is set to grams."
+                                }
+                            }
                         }
                     }
                 } else if (characteristic.uuid == WEIGHT_MEASUREMENT) {
