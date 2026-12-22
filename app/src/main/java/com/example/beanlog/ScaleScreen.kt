@@ -398,8 +398,10 @@ fun ScaleScreen(onBack: () -> Unit) {
         }
         val oldAddress = prefs.getString("last_address", null)
         val oldAssociationId = prefs.getInt("last_association_id", -1)
-        if (oldAddress != null && oldAddress != address && oldAssociationId >= 0 && Build.VERSION.SDK_INT >= 33) {
+        if (oldAssociationId >= 0 && oldAssociationId != info.id && Build.VERSION.SDK_INT >= 33) {
             runCatching { companionManager.disassociate(oldAssociationId) }
+        } else if (oldAddress != null && oldAddress != address && Build.VERSION.SDK_INT < 33) {
+            runCatching { companionManager.disassociate(oldAddress) }
         }
         prefs.edit().putInt("last_association_id", info.id).apply()
         if (associationHandoffAddress == address) return
