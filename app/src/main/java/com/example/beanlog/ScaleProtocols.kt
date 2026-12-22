@@ -69,7 +69,14 @@ internal object ScaleProtocols {
         if (mantissa >= 0x0800) mantissa -= 0x1000
         var exponent = (raw shr 12) and 0x0f
         if (exponent >= 0x08) exponent -= 0x10
+        // IEEE-11073 SFLOAT reserves these mantissa encodings for NaN,
+        // not-at-this-resolution, infinities and reserved values.
+        if (mantissa == 0x07FE || mantissa == 0x07FF ||
+            mantissa == -0x0800 || mantissa == -0x07FF || mantissa == -0x07FE) {
+            return null
+        }
         val value = mantissa * Math.pow(10.0, exponent.toDouble())
-        return if ((flags and 1) == 0) value * 1000.0 else value * 453.59237
+        val grams = if ((flags and 1) == 0) value * 1000.0 else value * 453.59237
+        return grams.takeIf { it.isFinite() && it >= 0.0 && it <= 200_000.0 }
     }
 }
