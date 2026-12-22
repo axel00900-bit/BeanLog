@@ -61,7 +61,7 @@ object BeanLogExcelExport {
     }
 
     private fun xml(value: String): String = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;")
-        .filter { it == '\\t' || it == '\\n' || it == '\\r' || it >= ' ' }
+        .filter { it == '\t' || it == '\n' || it == '\r' || it >= ' ' }
 
     private fun columnName(number: Int): String {
         var n = number
