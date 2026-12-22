@@ -924,9 +924,9 @@ fun ScaleScreen(onBack: () -> Unit) {
                 if (battery >= 0) Text("Battery $battery%", style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Row(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 12.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.weight(1.35f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Box(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 12.dp)) {
+                Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(0.dp)) {
                     Text(if (overloaded) "OVERLOAD" else "%.1f".format(displayWeight),
                         style = MaterialTheme.typography.displayLarge, fontWeight = FontWeight.Light,
                         color = if (overloaded) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
@@ -935,17 +935,18 @@ fun ScaleScreen(onBack: () -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (displayFlow) {
-                    Column(Modifier.weight(0.9f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text("FLOW RATE", style = MaterialTheme.typography.labelSmall,
+                    Column(Modifier.align(Alignment.CenterEnd).widthIn(max = 104.dp),
+                        horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("FLOW", style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("%.1f".format(if (weightUnit == "oz") flowRate / 28.349523125 else flowRate),
-                            style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Medium, maxLines = 1)
+                            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, maxLines = 1)
                         Text("$weightUnit/s", style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (standardScale) Text("Estimated", style = MaterialTheme.typography.labelSmall)
+                        if (standardScale) Text("Est.", style = MaterialTheme.typography.labelSmall)
                         if (brewType == "Pour-over" &&
                             ScaleBehaviour.isFlowOutsideRange(flowAlerts, connected, hasMeasurement, flowRate, flowMin, flowMax)) {
-                            Text("Outside preferred range", color = MaterialTheme.colorScheme.error,
+                            Text("Outside range", color = MaterialTheme.colorScheme.error,
                                 style = MaterialTheme.typography.labelSmall)
                         }
                     }
@@ -964,23 +965,55 @@ fun ScaleScreen(onBack: () -> Unit) {
             }
             if (displayGraph) {
                 Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("FLOW RATE", style = MaterialTheme.typography.labelSmall)
                         val graphColor = MaterialTheme.colorScheme.primary
-                        Canvas(Modifier.fillMaxWidth().height(92.dp)) {
-                            if (flowHistory.size > 1) {
-                                val values = flowHistory.map { ScaleBehaviour.flowRateForUnit(it.toDouble(), weightUnit).toFloat() }
-                                val maxValue = (values.maxOrNull() ?: 1f).coerceAtLeast(1f)
-                                val step = size.width / (values.size - 1).coerceAtLeast(1)
-                                for (i in 0 until values.lastIndex) {
-                                    val y1 = size.height - (values[i] / maxValue) * size.height
-                                    val y2 = size.height - (values[i + 1] / maxValue) * size.height
-                                    drawLine(graphColor, androidx.compose.ui.geometry.Offset(i * step, y1),
-                                        androidx.compose.ui.geometry.Offset((i + 1) * step, y2), strokeWidth = 3f)
+                        val gridColor = MaterialTheme.colorScheme.outlineVariant
+                        val graphValues = flowHistory.map {
+                            ScaleBehaviour.flowRateForUnit(it.toDouble(), weightUnit).toFloat()
+                        }
+                        val observedMax = (graphValues.maxOrNull() ?: 0f).coerceAtLeast(0f)
+                        val axisMax = (kotlin.math.ceil((observedMax * 1.2f).toDouble()).toInt()).coerceAtLeast(1).toFloat()
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.height(104.dp), verticalArrangement = Arrangement.SpaceBetween,
+                                horizontalAlignment = Alignment.End) {
+                                Text("%.1f".format(axisMax), style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("%.1f".format(axisMax / 2f), style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("0", style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Canvas(Modifier.weight(1f).height(104.dp)) {
+                                val yTop = 0f
+                                val yMiddle = size.height / 2f
+                                val yBottom = size.height
+                                listOf(yTop, yMiddle, yBottom).forEach { y ->
+                                    drawLine(gridColor, androidx.compose.ui.geometry.Offset(0f, y),
+                                        androidx.compose.ui.geometry.Offset(size.width, y), strokeWidth = 1.dp.toPx())
+                                }
+                                if (graphValues.size > 1) {
+                                    val step = size.width / (graphValues.size - 1).coerceAtLeast(1)
+                                    for (i in 0 until graphValues.lastIndex) {
+                                        val v1 = graphValues[i].coerceIn(0f, axisMax)
+                                        val v2 = graphValues[i + 1].coerceIn(0f, axisMax)
+                                        val y1 = size.height - (v1 / axisMax) * size.height
+                                        val y2 = size.height - (v2 / axisMax) * size.height
+                                        drawLine(graphColor, androidx.compose.ui.geometry.Offset(i * step, y1),
+                                            androidx.compose.ui.geometry.Offset((i + 1) * step, y2), strokeWidth = 2.dp.toPx())
+                                    }
                                 }
                             }
                         }
-                        Text("Live flow · $weightUnit/s", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Oldest", style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Latest", style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text("Flow rate · $weightUnit/s", style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
