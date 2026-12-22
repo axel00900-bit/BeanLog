@@ -1023,15 +1023,24 @@ fun ScaleScreen(onBack: () -> Unit) {
                     preTargetAlerted = false
                 }
             }) { Text("Reset timer") }
-            if (!connected || connecting || scanning) {
-                OutlinedButton(onClick = { scan() }, enabled = !connecting && !connected && !scanning, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Default.BluetoothSearching, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (scanning) "Searching for scale…" else if (connecting) "Connecting…" else "Connect scale")
+            if (!connected) {
+                when {
+                    connecting -> Text("Connecting to scale…", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    scanning -> Text("Searching for scales…", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    else -> OutlinedButton(onClick = { scan() }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Default.BluetoothSearching, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Connect scale")
+                    }
                 }
-                if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (!scanning && scanDiagnostic != "Not scanned yet" && found.isEmpty()) Text(scanDiagnostic, style = MaterialTheme.typography.labelSmall)
-                found.forEach { result ->
+                if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!scanning && scanDiagnostic != "Not scanned yet" && found.isEmpty()) {
+                    Text(scanDiagnostic, style = MaterialTheme.typography.labelSmall)
+                }
+                if (!connecting) found.forEach { result ->
                     val device = result.device
                     val deviceName = device.name ?: result.scanRecord?.deviceName ?: "Bluetooth device"
                     OutlinedButton(onClick = {
@@ -1057,21 +1066,6 @@ fun ScaleScreen(onBack: () -> Unit) {
                     gatt = null; writer = null; connected = false; connecting = false
                     status = "Disconnected from scale."
                 }, modifier = Modifier.fillMaxWidth()) { Text("Disconnect") }
-            }
-            Text("Captured brew weights", style = MaterialTheme.typography.titleSmall)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { dose = netWeight; prefs.edit().putFloat("captured_dose", netWeight.toFloat()).apply() },
-                    enabled = connected && hasMeasurement && !overloaded, modifier = Modifier.weight(1f)) { Text("Capture dose") }
-                OutlinedButton(onClick = { yieldWeight = netWeight; prefs.edit().putFloat("captured_yield", netWeight.toFloat()).apply() },
-                    enabled = connected && hasMeasurement && !overloaded, modifier = Modifier.weight(1f)) { Text("Capture yield") }
-            }
-            TextButton(onClick = {
-                dose = defaultDose.toDouble()
-                prefs.edit().putFloat("captured_dose", defaultDose).apply()
-            }) { Text("Use default dose · %.1f g".format(defaultDose)) }
-            if (dose != null || yieldWeight != null) {
-                Text("Dose: " + (dose?.let { "%.1f g".format(it) } ?: "—") + "   Yield: " +
-                    (yieldWeight?.let { "%.1f g".format(it) } ?: "—"), style = MaterialTheme.typography.bodySmall)
             }
         }
     }
