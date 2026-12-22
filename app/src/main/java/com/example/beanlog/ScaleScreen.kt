@@ -112,7 +112,6 @@ fun ScaleScreen(onBack: () -> Unit) {
         return accepted
     }
     fun startGattConnection(device: BluetoothDevice) {
-        if (connecting) return
         connecting = true
         connected = false
         writer = null
@@ -131,52 +130,85 @@ fun ScaleScreen(onBack: () -> Unit) {
         standardScale = false
         gatt = device.connectGatt(context,false,object:BluetoothGattCallback() {
             override fun onConnectionStateChange(g:BluetoothGatt, s:Int, state:Int) {
-                if (state == BluetoothProfile.STATE_CONNECTED) {
-                    status = "Connected to device. Preparing Bluetooth link…"
-                    // Dot notifications can exceed the default 20-byte ATT payload.
-                    val requested = runCatching { g.requestMtu(247) }.getOrDefault(false)
-                    if (!requested) g.discoverServices()
-                } else {
-                    connected = false
-                    writer = null
-                    status = if (s == 133 || s == 5 || s == 8)
-                        "Bluetooth link failed (GATT $s). Wake the scale and, if it is paired to another phone, put it into pairing mode before retrying."
-                    else "Disconnected (GATT $s). Tap Connect to retry."
-                    dotDecoder.reset()
-                    g.close()
+                mainHandler.post {
+                    if (gatt !== g) { g.close(); return@post }
+                    if (state == BluetoothProfile.STATE_CONNECTED && s == BluetoothGatt.GATT_SUCCESS) {
+                        status = "Connected to device. Preparing Bluetooth link…"
+                        val requested = runCatching { g.requestMtu(247) }.getOrDefault(false)
+                        if (!requested) g.discoverServices()
+                    } else {
+                        connected = false
+                        connecting = false
+                        writer = null
+                        status = if (s == 133 || s == 5 || s == 8)
+                            "Bluetooth link failed (GATT $s). Wake the scale and retry pairing."
+                        else "Disconnected (GATT $s). Tap Connect to retry."
+                        dotDecoder.reset()
+                        g.close()
+                    }
                 }
             }
             override fun onMtuChanged(g:BluetoothGatt, mtu:Int, statusCode:Int) {
-                g.discoverServices()
+                mainHandler.post {
+                    if (gatt === g) {
+                        status = if (statusCode == BluetoothGatt.GATT_SUCCESS)
+                            "Bluetooth link ready (MTU $mtu). Discovering scale services…"
+                        else "Using default Bluetooth packet size. Discovering scale services…"
+                        g.discoverServices()
+                    }
+                }
             }
             private fun subscribe(g:BluetoothGatt, characteristic:BluetoothGattCharacteristic) {
                 val enabled = g.setCharacteristicNotification(characteristic,true)
+                val canNotify = (characteristic.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0
+                val canIndicate = (characteristic.properties and BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0
+                if (!canNotify && !canIndicate) {
+                    status = "Scale measurement characteristic does not support notifications."
+                    connecting = false
+                    g.disconnect()
+                    return
+                }
                 if (!enabled) {
                     status = "Could not enable scale notifications. Disconnect and retry."
+                    connecting = false
+                    g.disconnect()
                     return
                 }
                 val descriptor = characteristic.getDescriptor(DOT_CCCD)
                 if (descriptor == null) {
-                    connected = true
-                    status = "Connected to $name. Waiting for weight…"
+                    status = "Scale is missing its notification descriptor."
+                    connecting = false
+                    g.disconnect()
+                    return
                 } else {
                     val enableValue = if ((characteristic.properties and BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0 &&
                         (characteristic.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY) == 0)
                         BluetoothGattDescriptor.ENABLE_INDICATION_VALUE else BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
                     if (Build.VERSION.SDK_INT >= 33) {
                         val result = g.writeDescriptor(descriptor,enableValue)
-                        if (result != BluetoothStatusCodes.SUCCESS) status = "Could not subscribe to scale updates (code $result)."
+                        if (result != BluetoothStatusCodes.SUCCESS) {
+                            status = "Could not subscribe to scale updates (code $result)."
+                            connecting = false
+                            g.disconnect()
+                        }
                     } else {
                         descriptor.value = enableValue
-                        if (!g.writeDescriptor(descriptor)) status = "Could not subscribe to scale updates."
+                        if (!g.writeDescriptor(descriptor)) {
+                            status = "Could not subscribe to scale updates."
+                            connecting = false
+                            g.disconnect()
+                        }
                     }
                 }
             }
             override fun onServicesDiscovered(g:BluetoothGatt,s:Int) {
+                mainHandler.post {
+                if (gatt !== g) return@post
                 if (s != BluetoothGatt.GATT_SUCCESS) {
                     status = "Service discovery failed (GATT $s)."
+                    connecting = false
                     g.disconnect()
-                    return
+                    return@post
                 }
                 val service = g.getService(DOT_SERVICE)
                 val notify = service?.getCharacteristic(DOT_NOTIFY)
@@ -197,16 +229,24 @@ fun ScaleScreen(onBack: () -> Unit) {
                     return
                 }
                 status = "Connected, but this scale uses an unsupported Bluetooth protocol."
+                connecting = false
                 g.disconnect()
+                }
             }
             override fun onDescriptorWrite(g:BluetoothGatt, descriptor:BluetoothGattDescriptor, statusCode:Int) {
-                if (statusCode == BluetoothGatt.GATT_SUCCESS) {
-                    connected = true
-                    status = if (standardScale) "Connected to standard Bluetooth scale."
-                        else "Connected to $name"
-                } else {
-                    connected = false
-                    status = "Scale found, but enabling live updates failed (GATT $statusCode)."
+                mainHandler.post {
+                    if (gatt !== g) return@post
+                    if (statusCode == BluetoothGatt.GATT_SUCCESS) {
+                        connected = true
+                        connecting = false
+                        status = if (standardScale) "Connected to standard Bluetooth scale. Waiting for first measurement…"
+                            else "Connected to $name. Waiting for weight…"
+                    } else {
+                        connected = false
+                        connecting = false
+                        status = "Scale found, but enabling live updates failed (GATT $statusCode)."
+                        g.disconnect()
+                    }
                 }
             }
             private fun handleNotification(characteristic:BluetoothGattCharacteristic, value:ByteArray) {
@@ -238,10 +278,12 @@ fun ScaleScreen(onBack: () -> Unit) {
                 }
             }
             override fun onCharacteristicChanged(g:BluetoothGatt,c:BluetoothGattCharacteristic) {
-                c.value?.let { handleNotification(c,it) }
+                val value = c.value?.copyOf() ?: return
+                mainHandler.post { if (gatt === g) handleNotification(c,value) }
             }
             override fun onCharacteristicChanged(g:BluetoothGatt,c:BluetoothGattCharacteristic,value:ByteArray) {
-                handleNotification(c,value)
+                val copy = value.copyOf()
+                mainHandler.post { if (gatt === g) handleNotification(c,copy) }
             }
         },BluetoothDevice.TRANSPORT_LE)
     }
