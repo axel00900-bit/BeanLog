@@ -2405,36 +2405,21 @@ fun BeanList(dao: BeanDao, onOpen: (Long) -> Unit, onAdd: () -> Unit, onRoasters
                 }
             },
             confirmButton={
-                Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                    TextButton(enabled=!restoreBusy,onClick={
-                        restoreBusy=true
-                        scope.launch {
-                            val result=runCatching {
-                                withContext(Dispatchers.IO) { BeanLogBackup.restore(context,dao,contents,false) }
-                            }
-                            restoreBusy=false
-                            pendingBackup=null;pendingPreview=null
-                            backupMessage=result.fold(
-                                { "Merge complete: added ${it.beansAdded} beans, ${it.bagsAdded} bags and ${it.shotsAdded} brews." },
-                                { "Restore failed: ${it.localizedMessage ?: "unknown error"}" }
-                            )
+                TextButton(enabled = !restoreBusy, onClick = {
+                    restoreBusy = true
+                    scope.launch {
+                        val result = runCatching {
+                            withContext(Dispatchers.IO) { BeanLogBackup.restore(context, dao, contents) }
                         }
-                    }) { Text("Merge") }
-                    TextButton(enabled=!restoreBusy,onClick={
-                        restoreBusy=true
-                        scope.launch {
-                            val result=runCatching {
-                                withContext(Dispatchers.IO) { BeanLogBackup.restore(context,dao,contents,true) }
-                            }
-                            restoreBusy=false
-                            pendingBackup=null;pendingPreview=null
-                            backupMessage=result.fold(
-                                { "Restore complete: added ${it.beansAdded} beans, ${it.bagsAdded} bags and ${it.shotsAdded} brews." },
-                                { "Restore failed: ${it.localizedMessage ?: "unknown error"}" }
-                            )
-                        }
-                    }) { Text("Replace all",color=Color(0xFF9B2C20)) }
-                }
+                        restoreBusy = false
+                        pendingBackup = null
+                        pendingPreview = null
+                        backupMessage = result.fold(
+                            { "Import complete: added ${it.beansAdded} beans, ${it.bagsAdded} bags and ${it.shotsAdded} brews. Existing data was kept." },
+                            { "Import failed: ${it.localizedMessage ?: "unknown error"}" }
+                        )
+                    }
+                }) { Text("Import backup") }
             },
             dismissButton={TextButton(enabled=!restoreBusy,onClick={pendingBackup=null;pendingPreview=null}){Text("Cancel")}},
             containerColor=CoffeeCream,titleContentColor=DarkRoast,textContentColor=DarkRoast
