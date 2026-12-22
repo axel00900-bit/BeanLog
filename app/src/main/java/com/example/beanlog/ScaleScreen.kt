@@ -614,6 +614,16 @@ fun ScaleScreen(onBack: () -> Unit) {
                 status = "Turn Bluetooth on, then tap Connect again."
                 return
             }
+            val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            val locationEnabled = runCatching {
+                if (Build.VERSION.SDK_INT >= 28) locationManager.isLocationEnabled
+                else locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                    locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+            }.getOrDefault(false)
+            if (!locationEnabled) {
+                status = "Turn on Location services in Android Settings so Android can discover nearby Bluetooth devices."
+                return
+            }
             openAndroidDevicePicker()
             return
         }
