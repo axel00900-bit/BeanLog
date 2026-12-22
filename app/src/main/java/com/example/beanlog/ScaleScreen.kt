@@ -62,6 +62,9 @@ fun ScaleScreen(onBack: () -> Unit) {
     var name by remember { mutableStateOf(prefs.getString("last_name", "Timemore Black Mirror Dot") ?: "Timemore Black Mirror Dot") }
     var battery by remember { mutableIntStateOf(-1) }
     var found by remember { mutableStateOf<List<ScanResult>>(emptyList()) }
+    var scanCallbackCount by remember { mutableIntStateOf(0) }
+    var lastScanRssi by remember { mutableIntStateOf(0) }
+    var scanDiagnostic by remember { mutableStateOf("Not scanned yet") }
     var gatt by remember { mutableStateOf<BluetoothGatt?>(null) }
     var writer by remember { mutableStateOf<BluetoothGattCharacteristic?>(null) }
     var dose by remember { mutableStateOf<Double?>(null) }
@@ -218,6 +221,8 @@ fun ScaleScreen(onBack: () -> Unit) {
             override fun onScanResult(type:Int,result:ScanResult) {
                 mainHandler.post {
                     val d=result.device
+                    scanCallbackCount++
+                    lastScanRssi = result.rssi
                     found=(found.filterNot { it.device.address==d.address }+result).takeLast(40)
                     status = "Found ${found.size} Bluetooth LE device(s)."
                 }
@@ -225,6 +230,8 @@ fun ScaleScreen(onBack: () -> Unit) {
             override fun onBatchScanResults(results: MutableList<ScanResult>) {
                 mainHandler.post {
                     results.forEach { result ->
+                        scanCallbackCount++
+                        lastScanRssi = result.rssi
                         val d = result.device
                         found = (found.filterNot { it.device.address == d.address } + result).takeLast(40)
                     }
@@ -274,6 +281,9 @@ fun ScaleScreen(onBack: () -> Unit) {
         if(scanner==null) { status="Bluetooth scanning is unavailable on this phone."; return }
         runCatching { scanner.stopScan(scanCb) }
         found=emptyList()
+        scanCallbackCount = 0
+        lastScanRssi = 0
+        scanDiagnostic = "Scanner available; Bluetooth enabled; permissions granted. Waiting for scan callbacks."
         scanning=true
         status="Searching for nearby Bluetooth devices…"
         try {
@@ -303,7 +313,8 @@ fun ScaleScreen(onBack: () -> Unit) {
             if (scanning) {
                 runCatching { adapter?.bluetoothLeScanner?.stopScan(scanCb) }
                 scanning = false
-                status = if (found.isEmpty()) "No Bluetooth LE advertisements received. Keep the scale awake and try again."
+                scanDiagnostic = "Callbacks received: $scanCallbackCount; scanner available: ${adapter?.bluetoothLeScanner != null}; Bluetooth enabled: ${adapter?.isEnabled == true}; permission granted: ${permitted()}; last RSSI: ${if (scanCallbackCount > 0) "$lastScanRssi dBm" else "none"}."
+                status = if (found.isEmpty()) "No BLE scan callbacks received in 15 seconds. $scanDiagnostic" 
                     else "Select the scale from the Bluetooth LE devices below."
             }
         }
@@ -319,6 +330,9 @@ fun ScaleScreen(onBack: () -> Unit) {
             Text(status,style=MaterialTheme.typography.bodySmall)
             Text(if (scanning) "Scanning all Bluetooth LE advertisements (no device or service filters)…" else "Bluetooth LE devices detected: ${found.size}",
                 style=MaterialTheme.typography.labelSmall, color=MaterialTheme.colorScheme.onSurfaceVariant)
+            if (!scanning && scanDiagnostic != "Not scanned yet") {
+                Text(scanDiagnostic, style=MaterialTheme.typography.labelSmall, color=MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             Card(Modifier.fillMaxWidth()) { Column(Modifier.fillMaxWidth().padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally) {
                 Text("LIVE WEIGHT",style=MaterialTheme.typography.labelMedium)
                 Text("%.1f g".format(weight),style=MaterialTheme.typography.displayLarge,fontWeight=FontWeight.Light)
