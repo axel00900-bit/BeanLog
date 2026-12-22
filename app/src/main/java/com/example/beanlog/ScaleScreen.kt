@@ -229,9 +229,12 @@ fun ScaleScreen(onBack: () -> Unit) {
     }
     var associationHandoffAddress by remember { mutableStateOf<String?>(null) }
     fun connectAssociatedDevice(info: AssociationInfo) {
-        val address = info.deviceMacAddress?.toString()
-        if (address.isNullOrBlank()) {
-            status = "Android selected the device but did not return its Bluetooth address."
+        // Normalize Android's MacAddress string to BluetoothAdapter's canonical format.
+        val address = info.deviceMacAddress?.toString()?.trim()?.uppercase(java.util.Locale.ROOT)
+        val validAddress = address != null &&
+            Regex("^[0-9A-F]{2}(:[0-9A-F]{2}){5}$").matches(address)
+        if (!validAddress) {
+            status = "Android returned an invalid Bluetooth address: ${address ?: "missing"}."
             return
         }
         if (associationHandoffAddress == address) return
