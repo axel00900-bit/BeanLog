@@ -102,7 +102,7 @@ fun ScaleScreen(onBack: () -> Unit) {
     var displayTarget by remember { mutableStateOf(prefs.getBoolean("display_target", false)) }
     var displayGraph by remember { mutableStateOf(prefs.getBoolean("display_graph", false)) }
     var keepScreenAwake by remember { mutableStateOf(prefs.getBoolean("keep_screen_awake", false)) }
-    var brewType by remember { mutableStateOf(prefs.getString("brew_type", "Pour-over") ?: "Pour-over") }
+    var brewType by remember { mutableStateOf(prefs.getString("brew_type", "Standard") ?: "Standard") }
     var targetWeight by remember { mutableFloatStateOf(prefs.getFloat("target_weight", 0f)) }
     var defaultDose by remember { mutableFloatStateOf(prefs.getFloat("default_dose", 18f)) }
     var autoTimer by remember { mutableStateOf(prefs.getBoolean("auto_timer", false)) }
@@ -807,9 +807,9 @@ fun ScaleScreen(onBack: () -> Unit) {
         else window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose { window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
-    LaunchedEffect(autoTimer, netWeight, hasMeasurement, running, connected, standardScale, autoTimerSuppressed) {
+    LaunchedEffect(autoTimer, brewType, netWeight, hasMeasurement, running, connected, standardScale, autoTimerSuppressed) {
         if (netWeight <= 0.2) autoTimerSuppressed = false
-        else if (ScaleBehaviour.shouldAutoStartTimer(autoTimer, hasMeasurement, netWeight, running, autoTimerSuppressed)) {
+        else if (brewType != "Standard" && ScaleBehaviour.shouldAutoStartTimer(autoTimer, hasMeasurement, netWeight, running, autoTimerSuppressed)) {
             if (!connected || standardScale || send(0x02, byteArrayOf(1))) running = true
         }
     }
@@ -1150,26 +1150,39 @@ fun ScaleScreen(onBack: () -> Unit) {
                     }
                     HorizontalDivider()
                     Text("BREW PREFERENCES", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                    Text("Brew type")
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(brewType == "Pour-over", { brewType = "Pour-over"; saveScalePreference("brew_type", brewType) })
-                        Text("Pour-over")
-                        Spacer(Modifier.width(12.dp))
-                        RadioButton(brewType == "Espresso", { brewType = "Espresso"; saveScalePreference("brew_type", brewType) })
-                        Text("Espresso")
+                    Text("Brewing mode")
+                    Text("Standard keeps the scale simple. Espresso and Pour-over reveal their dedicated brewing options.")
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf("Standard", "Espresso", "Pour-over").forEach { mode ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(
+                                    selected = brewType == mode,
+                                    onClick = {
+                                        brewType = mode
+                                        saveScalePreference("brew_type", mode)
+                                    }
+                                )
+                                Text(mode)
+                                if (mode == "Standard") {
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Default", style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        }
                     }
                     OutlinedTextField(
                         value = if (targetWeight > 0f) targetWeight.toString() else "",
                         onValueChange = { value -> value.toFloatOrNull()?.let { targetWeight = it.coerceIn(0f, 5000f); saveScalePreference("target_weight", targetWeight); targetAlerted = false; preTargetAlerted = false }; if (value.isBlank()) { targetWeight = 0f; saveScalePreference("target_weight", 0f) } },
-                        label = { Text("Target weight (g)") }, singleLine = true, modifier = Modifier.fillMaxWidth()
+                        label = { Text(if (brewType == "Espresso") "Target espresso yield (g)" else if (brewType == "Pour-over") "Total water target (g)" else "Optional target weight (g)") }, singleLine = true, modifier = Modifier.fillMaxWidth()
                     )
-                    OutlinedTextField(
+                    if (brewType != "Standard") OutlinedTextField(
                         value = defaultDose.toString(),
                         onValueChange = { it.toFloatOrNull()?.let { v -> defaultDose = v.coerceIn(0f, 500f); saveScalePreference("default_dose", defaultDose) } },
                         label = { Text("Default dose (g)") }, singleLine = true, modifier = Modifier.fillMaxWidth()
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Start timer automatically when weight rises", Modifier.weight(1f))
+                    if (brewType != "Standard") Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (brewType == "Espresso") "Start shot timer automatically" else "Start brew timer automatically", Modifier.weight(1f))
                         Switch(autoTimer, { autoTimer = it; saveScalePreference("auto_timer", it) })
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1181,7 +1194,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                     }
                     HorizontalDivider()
                     if (brewType == "Pour-over") {
-                        Text("POUR-OVER ALERTS", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        Text("POUR-OVER FLOW ALERTS", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Highlight flow outside preferred range", Modifier.weight(1f))
                             Switch(flowAlerts, { flowAlerts = it; saveScalePreference("flow_alerts", it) })
