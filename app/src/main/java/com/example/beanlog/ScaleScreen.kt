@@ -1103,7 +1103,7 @@ fun ScaleScreen(onBack: () -> Unit, visible: Boolean = true) {
                         flowRate = 0.0
                         previousSample = null
                         flowHistory.clear()
-                        chartStartedAtMs = 0L
+                        chartStartedAtMs = if (running) SystemClock.elapsedRealtime() else 0L
                         graphRecording = running
                         graphAwaitingWeight = !running && brewType == "Pour-over" && pourGraphStartTrigger == "tare"
                         graphBaselineWeight = netWeight
