@@ -1,6 +1,6 @@
 package com.example.beanlog
 
-import androidx.compose.ui.test.assertExists
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -18,6 +18,6 @@ class ScaleScreenSmokeTest {
     fun scaleScreenCanBeOpenedFromMainNavigation() {
         composeRule.onNodeWithText("Scale").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("LIVE WEIGHT").assertExists()
+        composeRule.onNodeWithText("LIVE WEIGHT").assertIsDisplayed()
     }
 }
