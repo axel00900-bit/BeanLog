@@ -103,6 +103,7 @@ fun ScaleScreen(onBack: () -> Unit, visible: Boolean = true) {
     var displayGraph by remember { mutableStateOf(prefs.getBoolean("display_graph", false)) }
     var keepScreenAwake by remember { mutableStateOf(prefs.getBoolean("keep_screen_awake", false)) }
     var brewType by remember { mutableStateOf(prefs.getString("brew_type", "Standard") ?: "Standard") }
+    var pourGraphStartTrigger by remember { mutableStateOf(prefs.getString("pour_graph_start_trigger", "start") ?: "start") }
     var targetWeight by remember { mutableFloatStateOf(prefs.getFloat("target_weight", 0f)) }
     var defaultDose by remember { mutableFloatStateOf(prefs.getFloat("default_dose", 18f)) }
     var autoTimer by remember { mutableStateOf(prefs.getBoolean("auto_timer", false)) }
@@ -125,6 +126,9 @@ fun ScaleScreen(onBack: () -> Unit, visible: Boolean = true) {
     data class FlowSample(val timeMs: Long, val rate: Float)
     val flowHistory = remember { mutableStateListOf<FlowSample>() }
     var chartStartedAtMs by remember { mutableLongStateOf(0L) }
+    var graphRecording by remember { mutableStateOf(false) }
+    var graphAwaitingWeight by remember { mutableStateOf(false) }
+    var graphBaselineWeight by remember { mutableDoubleStateOf(0.0) }
     var targetAlerted by remember { mutableStateOf(false) }
     var preTargetAlerted by remember { mutableStateOf(false) }
     val cupWeightGrams = cupWeightInput.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
@@ -416,7 +420,18 @@ fun ScaleScreen(onBack: () -> Unit, visible: Boolean = true) {
                                 overloaded = event.overloaded
                                 hasMeasurement = true
                                 flowRate = if (event.overloaded) 0.0 else event.flowGramsPerSecond.coerceIn(0.0,99.9)
-                                if (running) { flowHistory.add(FlowSample(SystemClock.elapsedRealtime(), flowRate.toFloat())); if (flowHistory.size > 1800) flowHistory.removeAt(0) }
+                                val now = SystemClock.elapsedRealtime()
+                                val currentNet = ScaleBehaviour.netWeight(event.grams, cupWeightGrams, cupCompensationEnabled)
+                                if (brewType == "Pour-over" && pourGraphStartTrigger == "tare" && graphAwaitingWeight && currentNet >= graphBaselineWeight + 0.5) {
+                                    flowHistory.clear()
+                                    chartStartedAtMs = now
+                                    graphRecording = true
+                                    graphAwaitingWeight = false
+                                }
+                                if (graphRecording) {
+                                    flowHistory.add(FlowSample(now, flowRate.toFloat()))
+                                    if (flowHistory.size > 1800) flowHistory.removeAt(0)
+                                }
                                 seconds = event.seconds
                             }
                             is ScaleProtocols.TimemoreEvent.Battery -> battery = event.percent
@@ -443,7 +458,17 @@ fun ScaleScreen(onBack: () -> Unit, visible: Boolean = true) {
                             val change = measured - previous.second
                             flowRate = if (elapsed in 100..2500 && change >= 0.0)
                                 (change / (elapsed / 1000.0)).coerceIn(0.0,99.9) else 0.0
-                            if (running) { flowHistory.add(FlowSample(now, flowRate.toFloat())); if (flowHistory.size > 1800) flowHistory.removeAt(0) }
+                            val currentNet = ScaleBehaviour.netWeight(measured, cupWeightGrams, cupCompensationEnabled)
+                            if (brewType == "Pour-over" && pourGraphStartTrigger == "tare" && graphAwaitingWeight && currentNet >= graphBaselineWeight + 0.5) {
+                                flowHistory.clear()
+                                chartStartedAtMs = now
+                                graphRecording = true
+                                graphAwaitingWeight = false
+                            }
+                            if (graphRecording) {
+                                flowHistory.add(FlowSample(now, flowRate.toFloat()))
+                                if (flowHistory.size > 1800) flowHistory.removeAt(0)
+                            }
                         }
                         previousSample = now to measured
                         weight = measured
@@ -803,8 +828,14 @@ fun ScaleScreen(onBack: () -> Unit, visible: Boolean = true) {
     }
     LaunchedEffect(running) {
         if (running) {
-            flowHistory.clear()
-            chartStartedAtMs = SystemClock.elapsedRealtime()
+            if (!graphRecording) {
+                flowHistory.clear()
+                chartStartedAtMs = SystemClock.elapsedRealtime()
+            }
+            graphRecording = true
+            graphAwaitingWeight = false
+        } else {
+            graphRecording = false
         }
     }
     LaunchedEffect(running, connected, standardScale) { while(running) { delay(1000); if (!connected || standardScale) seconds++ } }
@@ -1052,13 +1083,32 @@ fun ScaleScreen(onBack: () -> Unit, visible: Boolean = true) {
                     val accepted = !connected || standardScale || send(0x02, byteArrayOf(if (running) 2 else 1))
                     if (accepted) {
                         val starting = !running
+                        if (!starting) {
+                            graphRecording = false
+                            graphAwaitingWeight = false
+                        } else if (!graphRecording) {
+                            flowHistory.clear()
+                            chartStartedAtMs = SystemClock.elapsedRealtime()
+                            graphRecording = true
+                            graphAwaitingWeight = false
+                        }
                         running = starting
                         autoTimerSuppressed = !starting
                     }
                 }, modifier = Modifier.weight(1f).height(66.dp), enabled = connected || !connecting) {
                     Text(if (running) "STOP TIMER" else "START TIMER", style = MaterialTheme.typography.titleMedium)
                 }
-                Button(onClick = { if (send(0x0D)) { flowRate = 0.0; previousSample = null; flowHistory.clear() } },
+                Button(onClick = {
+                    if (send(0x0D)) {
+                        flowRate = 0.0
+                        previousSample = null
+                        flowHistory.clear()
+                        chartStartedAtMs = 0L
+                        graphRecording = running
+                        graphAwaitingWeight = !running && brewType == "Pour-over" && pourGraphStartTrigger == "tare"
+                        graphBaselineWeight = netWeight
+                    }
+                },
                     enabled = connected && !standardScale, modifier = Modifier.weight(1f).height(66.dp),
                     shape = MaterialTheme.shapes.large) {
                     Icon(Icons.Default.Scale, contentDescription = null)
@@ -1072,6 +1122,8 @@ fun ScaleScreen(onBack: () -> Unit, visible: Boolean = true) {
                     seconds = 0
                     running = false
                     chartStartedAtMs = 0L
+                    graphRecording = false
+                    graphAwaitingWeight = false
                     autoTimerSuppressed = false
                     flowRate = 0.0
                     previousSample = null
@@ -1203,6 +1255,25 @@ fun ScaleScreen(onBack: () -> Unit, visible: Boolean = true) {
                     }
                     HorizontalDivider()
                     if (brewType == "Pour-over") {
+                        Text("FLOW GRAPH", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        Text("Choose when the flow graph begins collecting readings.")
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(selected = pourGraphStartTrigger == "tare", onClick = {
+                                    pourGraphStartTrigger = "tare"
+                                    saveScalePreference("pour_graph_start_trigger", "tare")
+                                })
+                                Text("When weight changes after Tare")
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(selected = pourGraphStartTrigger == "start", onClick = {
+                                    pourGraphStartTrigger = "start"
+                                    saveScalePreference("pour_graph_start_trigger", "start")
+                                })
+                                Text("When I press Start")
+                            }
+                        }
+                        HorizontalDivider()
                         Text("POUR-OVER FLOW ALERTS", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Highlight flow outside preferred range", Modifier.weight(1f))
