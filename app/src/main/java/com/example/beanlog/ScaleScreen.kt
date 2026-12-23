@@ -57,7 +57,7 @@ private val WEIGHT_MEASUREMENT = ScaleProtocols.STANDARD_WEIGHT_MEASUREMENT
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("MissingPermission")
 @Composable
-fun ScaleScreen(onBack: () -> Unit) {
+fun ScaleScreen(onBack: () -> Unit, visible: Boolean = true) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("beanlog_scale", Context.MODE_PRIVATE) }
     val adapter = remember { context.getSystemService(BluetoothManager::class.java)?.adapter }
@@ -124,6 +124,7 @@ fun ScaleScreen(onBack: () -> Unit) {
     var savedScales by remember { mutableStateOf(prefs.getStringSet("saved_scales", emptySet())?.toSet() ?: emptySet()) }
     data class FlowSample(val timeMs: Long, val rate: Float)
     val flowHistory = remember { mutableStateListOf<FlowSample>() }
+    var chartStartedAtMs by remember { mutableLongStateOf(0L) }
     var targetAlerted by remember { mutableStateOf(false) }
     var preTargetAlerted by remember { mutableStateOf(false) }
     val cupWeightGrams = cupWeightInput.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
@@ -415,7 +416,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                                 overloaded = event.overloaded
                                 hasMeasurement = true
                                 flowRate = if (event.overloaded) 0.0 else event.flowGramsPerSecond.coerceIn(0.0,99.9)
-                                flowHistory.add(FlowSample(SystemClock.elapsedRealtime(), flowRate.toFloat())); if (flowHistory.size > 1800) flowHistory.removeAt(0)
+                                if (running) { flowHistory.add(FlowSample(SystemClock.elapsedRealtime(), flowRate.toFloat())); if (flowHistory.size > 1800) flowHistory.removeAt(0) }
                                 seconds = event.seconds
                             }
                             is ScaleProtocols.TimemoreEvent.Battery -> battery = event.percent
@@ -442,7 +443,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                             val change = measured - previous.second
                             flowRate = if (elapsed in 100..2500 && change >= 0.0)
                                 (change / (elapsed / 1000.0)).coerceIn(0.0,99.9) else 0.0
-                            flowHistory.add(FlowSample(now, flowRate.toFloat())); if (flowHistory.size > 1800) flowHistory.removeAt(0)
+                            if (running) { flowHistory.add(FlowSample(now, flowRate.toFloat())); if (flowHistory.size > 1800) flowHistory.removeAt(0) }
                         }
                         previousSample = now to measured
                         weight = measured
@@ -800,6 +801,12 @@ fun ScaleScreen(onBack: () -> Unit) {
             latestGatt?.let { runCatching { it.disconnect(); it.close() } }
         }
     }
+    LaunchedEffect(running) {
+        if (running) {
+            flowHistory.clear()
+            chartStartedAtMs = SystemClock.elapsedRealtime()
+        }
+    }
     LaunchedEffect(running, connected, standardScale) { while(running) { delay(1000); if (!connected || standardScale) seconds++ } }
     DisposableEffect(keepScreenAwake, connected) {
         val window = (context as? Activity)?.window
@@ -903,6 +910,7 @@ fun ScaleScreen(onBack: () -> Unit) {
         }
     }
     var showSettings by remember { mutableStateOf(false) }
+    if (visible) {
     Scaffold(topBar = {
         TopAppBar(
             title = { Text("Scale") },
@@ -975,8 +983,8 @@ fun ScaleScreen(onBack: () -> Unit) {
                         }
                         val observedMax = (graphValues.maxOfOrNull { it.second } ?: 0f).coerceAtLeast(0f)
                         val axisMax = (kotlin.math.ceil((observedMax * 1.2f).toDouble()).toInt()).coerceAtLeast(1).toFloat()
-                        val elapsedSeconds = if (flowHistory.size > 1)
-                            ((flowHistory.last().timeMs - flowHistory.first().timeMs).coerceAtLeast(0L) / 1000f)
+                        val elapsedSeconds = if (chartStartedAtMs > 0L && flowHistory.isNotEmpty())
+                            ((flowHistory.last().timeMs - chartStartedAtMs).coerceAtLeast(0L) / 1000f)
                         else 0f
                         val timeWindowSeconds = maxOf(30, (kotlin.math.ceil(elapsedSeconds / 10f).toInt() * 10))
                         val middleTimeSeconds = timeWindowSeconds / 2
@@ -1003,7 +1011,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                                 drawLine(gridColor, androidx.compose.ui.geometry.Offset(xMiddle, 0f),
                                     androidx.compose.ui.geometry.Offset(xMiddle, size.height), strokeWidth = 1.dp.toPx())
                                 if (graphValues.size > 1) {
-                                    val origin = flowHistory.first().timeMs
+                                    val origin = chartStartedAtMs.takeIf { it > 0L } ?: flowHistory.first().timeMs
                                     for (i in 0 until graphValues.lastIndex) {
                                         val first = graphValues[i]
                                         val second = graphValues[i + 1]
@@ -1063,6 +1071,7 @@ fun ScaleScreen(onBack: () -> Unit) {
                 if (accepted) {
                     seconds = 0
                     running = false
+                    chartStartedAtMs = 0L
                     autoTimerSuppressed = false
                     flowRate = 0.0
                     previousSample = null
@@ -1319,5 +1328,6 @@ fun ScaleScreen(onBack: () -> Unit) {
                 }) { Text("Forget last scale") }
             }
         )
+    }
     }
 }
