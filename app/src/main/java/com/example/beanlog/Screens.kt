@@ -53,6 +53,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextAlign
 import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.NavType
@@ -397,6 +398,8 @@ private fun deleteManagedPhoto(ctx: Context, path: String?) {
 @Composable
 fun App(dao: BeanDao, initialBeanId: Long? = null, initialBagId: Long? = null, initialBrewId: Long? = null, darkMode: Boolean = false, navigationRequestId: Int = 0, onThemeChange: (Boolean) -> Unit = {}) {
     val nav = rememberNavController()
+    val currentBackStackEntry by nav.currentBackStackEntryAsState()
+    val scaleVisible = currentBackStackEntry?.destination?.route == "scale"
     val appContext = LocalContext.current
     LaunchedEffect(Unit) {
         appContext.filesDir.listFiles()?.filter {
@@ -431,7 +434,7 @@ fun App(dao: BeanDao, initialBeanId: Long? = null, initialBagId: Long? = null, i
                     onScale = { nav.navigate("scale") },
                     onInsights = { nav.navigate("insights") }, darkMode = darkMode, onThemeChange = onThemeChange)
             }
-            composable("scale") { ScaleScreen(onBack = { nav.popBackStack() }) }
+            composable("scale") { /* ScaleScreen is hosted above NavHost so its BLE session survives navigation. */ }
             composable("roasters/{session}") {
                 RoasterDirectoryScreen(dao, onBack = { nav.popBackStack() })
             }
@@ -457,6 +460,7 @@ fun App(dao: BeanDao, initialBeanId: Long? = null, initialBagId: Long? = null, i
                 })
             }
         }
+        ScaleScreen(onBack = { nav.popBackStack() }, visible = scaleVisible)
         }
     }
 }
